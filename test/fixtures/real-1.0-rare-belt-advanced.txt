@@ -1,0 +1,22 @@
+Item Class: Belts
+Rarity: Rare
+Gloom Harness
+Rawhide Belt
+--------
+Requires: Level 39
+--------
+Item Level: 51
+--------
+{ Implicit Modifier — Life }
+36(30-40)% increased Life Recovery from Flasks
+{ Implicit Modifier — Charm }
+Has 2(1-2) Charm Slots
+--------
+{ Prefix Modifier "Studded" (Tier: 9) — Armour }
++34(23-51) to Armour
+{ Suffix Modifier "of the Yeti" (Tier: 5) — Elemental, Cold, Resistance }
++22(21-25)% to Cold Resistance
+{ Suffix Modifier "of the Tempest" (Tier: 4) — Elemental, Lightning, Resistance }
++28(26-30)% to Lightning Resistance
+{ Suffix Modifier "of Frugality" (Tier: 5) — Charm }
+12(13-11)% reduced Charm Charges used

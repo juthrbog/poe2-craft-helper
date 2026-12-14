@@ -1,0 +1,17 @@
+Item Class: Gloves
+Rarity: Rare
+Doom Grip
+Ringmail Gauntlets
+--------
+Armour: 48
+Evasion Rating: 42
+--------
+Requires: Level 33, 22 Str, 22 Dex
+--------
+Item Level: 75
+--------
+{ Prefix Modifier "Hale" (Tier: 7) — Life }
++41(40-59) to maximum Life
+{ Suffix Modifier "of the Lizard" (Tier: 6) — Elemental, Fire, Resistance }
++19(16-20)% to Fire Resistance
+Desecrated Suffix

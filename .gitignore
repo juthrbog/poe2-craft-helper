@@ -1,0 +1,17 @@
+node_modules/
+app/public/data/
+app-dist/
+src-tauri/target/
+src-tauri/gen/
+dist-data/
+
+# Generated mod data (run: npm run build-data). Keep only the data license.
+data/*
+!data/LICENSE-DATA.md
+
+*.log
+npm-debug.log*
+.env*
+.vscode/
+.idea/
+*.tmp

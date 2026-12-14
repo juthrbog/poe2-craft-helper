@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Permissions for the overlay panel: listen to events (item-text, data-updated) and call the app's own commands (hide_panel, ui_ready, resize_panel, get_data_status, get_downloaded_bundle). App commands need no extra permission because the app has no command manifest.",
+  "windows": ["panel"],
+  "permissions": ["core:default"]
+}

@@ -1,0 +1,16 @@
+Item Class: Rings
+Rarity: Rare
+Storm Band
+Ruby Ring
+--------
+Requires: Level 52
+--------
+Item Level: 79
+--------
++25% to Fire Resistance (implicit)
+--------
++64 to maximum Life
++18 to Dexterity
++33% to Lightning Resistance
+--------
+Corrupted

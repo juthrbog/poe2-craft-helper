@@ -1,0 +1,24 @@
+Item Class: Body Armours
+Rarity: Rare
+Grim Shell
+Glorious Plate
+--------
+Quality: +20% (augmented)
+Armour: 1220 (augmented)
+--------
+Requires: Level 65, 121 Str
+--------
+Sockets: S S
+--------
+Item Level: 81
+--------
++30 to maximum Life (rune)
+--------
+{ Prefix Modifier "Virile" (Tier: 8) — Life }
++116(100-119) to maximum Life
+{ Prefix Modifier "Reinforced" (Tier: 4) — Defences }
++108(97-124) to Armour
+{ Suffix Modifier "of the Brute" (Tier: 3) — Attribute }
++25(25-27) to Strength
+{ Suffix Modifier "of the Kraken" (Tier: 6) — Elemental, Cold, Resistance }
++22(21-25)% to Cold Resistance

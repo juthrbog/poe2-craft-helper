@@ -1,6 +1,7 @@
 // Pure render functions: PanelView → HTML string. No DOM, no Tauri, so node:test can test them.
 // Every text from the item or the data goes through esc().
 
+import type { KeywordIndex, KeywordRef } from '../src/types.ts'
 import type { FamilyView, HeaderView, PanelView, PoolView, SlotView, TierView } from './view.ts'
 
 export const FOOTER_NOTE = 'Weights are community estimates from poe2db.tw · Not affiliated with or endorsed by Grinding Gear Games'
@@ -11,9 +12,64 @@ export function esc(s: string | number | null | undefined): string {
   return String(s ?? '').replace(/[&<>"']/g, (c) => ESCAPES[c])
 }
 
-/** Multi-line stat text: escape every line and join with <br>. */
-function lines(text: string): string {
-  return text.split('\n').map(esc).join('<br>')
+/** Multi-line stat text: escape every line and join with <br>. Keywords with a card get a hover span. */
+function lines(text: string, refs?: KeywordRef[], index?: KeywordIndex): string {
+  return text
+    .split('\n')
+    .map((line) => decorateLine(line, refs, index))
+    .join('<br>')
+}
+
+function hasCard(index: KeywordIndex | undefined, id: string): boolean {
+  return index !== undefined && Object.hasOwn(index, id)
+}
+
+/**
+ * Escapes one plain-text line and wraps the first place of each keyword (that has a card in
+ * the index) in <span class="kw" data-kw="id">. The search runs on the plain text, and every
+ * part is escaped on its own, so no HTML from the data gets into the page. Longer keywords are
+ * placed first. Places that overlap a keyword that is already placed are skipped.
+ */
+export function decorateLine(line: string, refs?: KeywordRef[], index?: KeywordIndex): string {
+  if (!refs || refs.length === 0 || !index) return esc(line)
+  const hits: { start: number; end: number; id: string }[] = []
+  // Longer keywords first: "Fire Resistance" must win over "Fire" in the same place.
+  // The refs are for the whole mod, so a short ref of one line can also match in another line.
+  const ordered = refs
+    .filter((r) => r && typeof r.text === 'string')
+    .map((r, i) => ({ r, i }))
+    .sort((a, b) => b.r.text.length - a.r.text.length || a.i - b.i)
+    .map((x) => x.r)
+  for (const ref of ordered) {
+    if (!ref || typeof ref.text !== 'string' || ref.text === '' || !hasCard(index, ref.id)) continue
+    let from = 0
+    while (from <= line.length) {
+      const at = line.indexOf(ref.text, from)
+      if (at < 0) break
+      const end = at + ref.text.length
+      if (!hits.some((h) => at < h.end && end > h.start)) {
+        hits.push({ start: at, end, id: ref.id })
+        break
+      }
+      from = at + 1
+    }
+  }
+  if (hits.length === 0) return esc(line)
+  hits.sort((a, b) => a.start - b.start)
+  let out = ''
+  let pos = 0
+  for (const h of hits) {
+    out += esc(line.slice(pos, h.start))
+    out += `<span class="kw" data-kw="${esc(h.id)}">${esc(line.slice(h.start, h.end))}</span>`
+    pos = h.end
+  }
+  return out + esc(line.slice(pos))
+}
+
+/** The mod name cell. With a card for the name, it gets class "kw-name" (and no native title). */
+function nameCell(name: string, ref: KeywordRef | undefined, index: KeywordIndex | undefined): string {
+  if (ref && hasCard(index, ref.id)) return `<span class="tname kw-name" data-kw="${esc(ref.id)}">${esc(name)}</span>`
+  return `<span class="tname" title="${esc(name)}">${esc(name)}</span>`
 }
 
 export function tierClass(tier: number): string {
@@ -72,48 +128,63 @@ export function onItemText(f: FamilyView): string {
   return label === '' ? '[on item]' : `[on item: ${label}]`
 }
 
-function tierRow(t: TierView): string {
+function tierRow(t: TierView, index: KeywordIndex | undefined): string {
   const cls = ['tier', t.aboveIlvl ? 'above' : '', t.onItem ? 'mine' : ''].filter((c) => c !== '').join(' ')
   return (
     `<div class="${cls}">` +
     `<span class="badge ${t.aboveIlvl ? 'tlow' : tierClass(t.tier)}">T${esc(t.tier)}</span>` +
-    `<span class="tname" title="${esc(t.name)}">${esc(t.name)}</span>` +
+    nameCell(t.name, t.nameRef, index) +
     `<span class="lvl">ilvl ${esc(t.level)}</span>` +
-    `<span class="stat">${lines(t.text)}</span>` +
+    `<span class="stat">${lines(t.text, t.keywords, index)}</span>` +
     `<span class="w">${esc(weightText(t.weight))}</span>` +
     `</div>`
   )
 }
 
-function familyHtml(f: FamilyView): string {
+/** True when the row has more than one tier to show. A single tier does not expand. */
+export function isExpandable(f: FamilyView): boolean {
+  return f.tiers.length > 1
+}
+
+function familyHtml(f: FamilyView, index: KeywordIndex | undefined): string {
   const b = f.best
   const below = f.tiers.filter((t) => !t.aboveIlvl).length - 1
   const above = f.tiers.filter((t) => t.aboveIlvl).length
   const more = [below > 0 ? `+${below} lower` : '', above > 0 ? `${above} above ilvl` : ''].filter((x) => x !== '').join(', ')
+  const expandable = isExpandable(f)
+  const row = expandable
+    ? `<div class="row" role="button" tabindex="-1">`
+    : `<div class="row single">`
   return (
     `<div class="fam${f.onItem ? ' on-item' : ''}" data-row="${esc(f.id)}">` +
-    `<div class="row" role="button" tabindex="-1" title="${esc(`${b.name}: click for all tiers`)}">` +
-    `<span class="badge ${tierClass(b.tier)}">T${esc(b.tier)}</span>` +
-    `<span class="tname" title="${esc(b.name)}">${esc(b.name)}</span>` +
+    row +
+    // The hint title is on the badge only, not on the row: a native tooltip over the keyword
+    // words would cover the keyword card.
+    `<span class="badge ${tierClass(b.tier)}"${expandable ? ' title="Click the row for all tiers"' : ''}>T${esc(b.tier)}</span>` +
+    nameCell(b.name, b.nameRef, index) +
     `<span class="lvl">ilvl ${esc(b.level)}</span>` +
-    `<span class="stat">${lines(b.text)}` +
+    `<span class="stat">${lines(b.text, b.keywords, index)}` +
     (f.onItem ? ` <span class="onitem">${esc(onItemText(f))}</span>` : '') +
     (more ? ` <span class="more">${esc(more)}</span>` : '') +
     `</span>` +
     `<span class="w">${esc(weightText(b.weight))}</span>` +
     `</div>` +
-    `<div class="tiers" hidden>${f.tiers.map(tierRow).join('')}</div>` +
+    (expandable ? `<div class="tiers" hidden>${f.tiers.map((t) => tierRow(t, index)).join('')}</div>` : '') +
     `</div>`
   )
 }
 
-function sectionHtml(title: string, families: FamilyView[]): string {
-  const body = families.length === 0 ? '<div class="empty">None at this item level.</div>' : families.map(familyHtml).join('')
+function sectionHtml(title: string, families: FamilyView[], index: KeywordIndex | undefined): string {
+  const body =
+    families.length === 0 ? '<div class="empty">None at this item level.</div>' : families.map((f) => familyHtml(f, index)).join('')
   return `<section class="sec"><h2>${esc(title)} <span class="count">${families.length}</span></h2>${body}</section>`
 }
 
-/** Renders the whole panel for a view. dataLine goes in the footer (see formatDataLine). */
-export function renderPanel(view: PanelView, dataLine?: string): string {
+/**
+ * Renders the whole panel for a view. dataLine goes in the footer (see formatDataLine).
+ * keywords: the hover cards. Words without a card in it are not marked.
+ */
+export function renderPanel(view: PanelView, dataLine?: string, keywords?: KeywordIndex): string {
   if (view.kind === 'error') {
     return `<div class="panel">${view.header ? headerHtml(view.header, false) : ''}${body(errorBox(view.title, view.message, view.header === null))}${footer(dataLine)}</div>`
   }
@@ -129,7 +200,7 @@ export function renderPanel(view: PanelView, dataLine?: string): string {
     `<div class="panel">` +
     headerHtml(view.header, true) +
     poolsHtml(view.pools) +
-    body(notes + sectionHtml('Prefixes', view.prefixes) + sectionHtml('Suffixes', view.suffixes) + unmatched) +
+    body(notes + sectionHtml('Prefixes', view.prefixes, keywords) + sectionHtml('Suffixes', view.suffixes, keywords) + unmatched) +
     footer(dataLine) +
     `</div>`
   )

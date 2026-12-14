@@ -6,11 +6,13 @@
 // The loader asks for the downloaded bundle once. If there is none (or it is not valid, or we
 // are not in Tauri), it uses the bundled files. Every file is loaded once and kept in memory.
 // resetData() forgets everything, for the "data-updated" event.
+// Keyword cards (hover text, added in 0.3.0) come from the bundle's "keywords" key or from
+// data/keywords.json. When they are missing, the panel works without hover cards.
 //
 // This file has no Tauri imports, so node:test can test it. main.ts gives the Tauri parts
 // with configureDataLoader().
 
-import type { BaseIndex, DataBundle, DataMeta, PageInfo, PageMods } from '../src/types.ts'
+import type { BaseIndex, DataBundle, DataMeta, KeywordCard, KeywordIndex, PageInfo, PageMods } from '../src/types.ts'
 import type { AppData } from './view.ts'
 
 export type DataSource = 'bundled' | 'downloaded'
@@ -33,6 +35,7 @@ let options: DataLoaderOptions = {}
 let store: Promise<Store> | null = null
 let core: Promise<{ pages: PageInfo[]; bases: BaseIndex }> | null = null
 let metaPromise: Promise<DataMeta | null> | null = null
+let keywordsPromise: Promise<KeywordIndex> | null = null
 const pageCache = new Map<string, PageMods>()
 const pagePending = new Map<string, Promise<PageMods>>()
 // Increased by resetData(), so a load that started before the reset does not fill the new cache.
@@ -49,6 +52,7 @@ export function resetData(): void {
   store = null
   core = null
   metaPromise = null
+  keywordsPromise = null
   pageCache.clear()
   pagePending.clear()
 }
@@ -132,6 +136,42 @@ export function loadMeta(): Promise<DataMeta | null> {
     metaPromise = p
   }
   return metaPromise
+}
+
+/**
+ * Keeps only the well-formed cards ({ title: string, text: string }) of a keywords object.
+ * Anything else gives an empty index.
+ */
+export function cleanKeywords(value: unknown): KeywordIndex {
+  const out: KeywordIndex = {}
+  if (!isObject(value)) return out
+  for (const [id, card] of Object.entries(value)) {
+    if (id === '__proto__') continue
+    if (isObject(card) && typeof card.title === 'string' && typeof card.text === 'string') {
+      out[id] = { title: card.title, text: card.text } satisfies KeywordCard
+    }
+  }
+  return out
+}
+
+/** The keyword cards of the data in use. Never fails: no cards gives an empty index. */
+export function loadKeywords(): Promise<KeywordIndex> {
+  if (!keywordsPromise) {
+    // The card ids are stable hashes, so the bundled keywords.json also fits a downloaded
+    // bundle that has no (or empty) "keywords" key.
+    const fromFile = (): Promise<KeywordIndex> => getJson<unknown>('keywords.json').then(cleanKeywords)
+    keywordsPromise = getStore()
+      .then((s) => {
+        if (!s.bundle) return fromFile()
+        const cards = cleanKeywords(s.bundle.keywords)
+        return Object.keys(cards).length > 0 ? cards : fromFile()
+      })
+      .catch((e) => {
+        console.warn('No keyword cards; hover text is off', e)
+        return {}
+      })
+  }
+  return keywordsPromise
 }
 
 /** Loads the mods of one poe2db page. */

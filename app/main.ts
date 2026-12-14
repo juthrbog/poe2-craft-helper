@@ -10,10 +10,27 @@
 // Data: in Tauri, data-loader.ts first asks for a downloaded data update (get_downloaded_bundle)
 // and else uses the bundled files. When the Rust side emits "data-updated", we forget the
 // loaded data, load it again and render the shown item again. The footer shows the data date.
+//
+// Keyword cards: words in mod text with a poe2db hover card are marked (dotted underline).
+// tooltip.ts shows the card when the mouse is on such a word.
 
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow'
-import { appData, configureDataLoader, dataSource, formatDataLine, loadCore, loadMeta, loadPage, resetData, statusDiffers, type DataStatusLike } from './data-loader.ts'
+import type { KeywordIndex } from '../src/types.ts'
+import {
+  appData,
+  configureDataLoader,
+  dataSource,
+  formatDataLine,
+  loadCore,
+  loadKeywords,
+  loadMeta,
+  loadPage,
+  resetData,
+  statusDiffers,
+  type DataStatusLike,
+} from './data-loader.ts'
+import { createTooltip } from './tooltip.ts'
 import { renderError, renderLoading, renderPanel } from './ui.ts'
 import { buildView, DEFAULT_HOTKEY } from './view.ts'
 import './styles.css'
@@ -35,9 +52,13 @@ let hotkey = DEFAULT_HOTKEY
 let renderToken = 0
 // The data line in the footer. Empty until the meta has loaded.
 let dataLine = ''
+// The keyword cards. Empty until they have loaded (or when the data has none).
+let keywords: KeywordIndex = {}
+const tooltip = createTooltip(root, () => keywords)
 
 /** Sets the panel HTML and fits the window to it. */
 function setHtml(html: string): void {
+  tooltip.hide()
   root.innerHTML = html
   fitWindow()
 }
@@ -74,7 +95,7 @@ async function render(): Promise<void> {
   if (currentText === null) return
   let data
   try {
-    ;[data, dataLine] = await Promise.all([appData(), loadDataLine()])
+    ;[data, dataLine, keywords] = await Promise.all([appData(), loadDataLine(), loadKeywords()])
   } catch (e) {
     if (token === renderToken) setHtml(renderError((e as Error).message, 'Data not loaded', dataLine))
     return
@@ -87,7 +108,7 @@ async function render(): Promise<void> {
     setHtml(renderError(`Could not read this item: ${(e as Error).message}`, 'Error', dataLine))
     return
   }
-  setHtml(renderPanel(view, dataLine))
+  setHtml(renderPanel(view, dataLine, keywords))
   if (view.kind === 'loading') {
     try {
       await loadPage(view.page)
@@ -111,6 +132,7 @@ function showItem(text: string): void {
 }
 
 function hide(): void {
+  tooltip.hide()
   if (inTauri) {
     invoke('hide_panel').catch((e) => console.error('hide_panel failed', e))
   } else {
@@ -129,6 +151,7 @@ root.addEventListener('click', (ev) => {
   if (poolButton) {
     const pool = poolButton.dataset.pool ?? 'normal'
     if (pool !== currentPool) {
+      tooltip.hide()
       currentPool = pool
       void render()
     }
@@ -136,10 +159,12 @@ root.addEventListener('click', (ev) => {
   }
   const row = target.closest('.row')
   const fam = row?.closest('.fam')
-  if (fam) {
+  // A row with one tier has no .tiers list (see ui.ts): nothing to expand.
+  const tiers = fam?.querySelector<HTMLElement>(':scope > .tiers')
+  if (fam && tiers) {
+    tooltip.hide()
     const open = fam.classList.toggle('open')
-    const tiers = fam.querySelector<HTMLElement>('.tiers')
-    if (tiers) tiers.hidden = !open
+    tiers.hidden = !open
     fitWindow()
   }
 })
@@ -147,6 +172,7 @@ root.addEventListener('click', (ev) => {
 window.addEventListener('keydown', (ev) => {
   if (ev.key === 'Escape') {
     ev.preventDefault()
+    tooltip.hide()
     hide()
   }
 })
@@ -160,6 +186,7 @@ let preloadToken = 0
 function preload(): void {
   const token = ++preloadToken
   loadCore().catch((e) => console.error(e))
+  void loadKeywords()
   void loadDataLine().then((line) => {
     // A preload after a data update may finish first. Keep the newest line.
     if (token === preloadToken) dataLine = line
@@ -238,4 +265,37 @@ function startDevHarness(): void {
   } else {
     for (const id of ['#dev-belt', '#dev-armour']) harness.querySelector(id)!.remove()
   }
+  runDebugFlags().catch((e) => console.error('debug flags failed', e))
+}
+
+/**
+ * Debug flags for the dev harness (browser only), used for screenshots in a headless browser:
+ * ?item=<item text>&pool=<pool id>&tip=<keyword text>&hideHarness=1
+ * renders the item in that pool and shows the card of the first marked word with that text
+ * (a .kw or .kw-name element). The page sets data-debug-done on <html> when it is ready.
+ */
+async function runDebugFlags(): Promise<void> {
+  const q = new URLSearchParams(location.search)
+  const item = q.get('item')
+  if (item === null) return
+  if (q.get('hideHarness') === '1') document.querySelector<HTMLElement>('.harness')?.remove()
+  currentText = item
+  currentPool = q.get('pool') ?? 'normal'
+  await render()
+  const tip = q.get('tip')
+  let status = 'rendered'
+  if (tip) {
+    const el = [...root.querySelectorAll<HTMLElement>('.kw, .kw-name')]
+      // Only a visible word: the tier lists of closed rows are hidden.
+      .find((e) => e.textContent?.trim() === tip && e.getClientRects().length > 0)
+    if (!el) {
+      status = 'tip-not-found'
+    } else {
+      el.scrollIntoView({ block: 'nearest' })
+      // Let the scroll event (it hides the tooltip) pass first.
+      await new Promise((r) => setTimeout(r, 100))
+      status = tooltip.showFor(el) ? 'tip-shown' : 'tip-no-card'
+    }
+  }
+  document.documentElement.dataset.debugDone = status
 }

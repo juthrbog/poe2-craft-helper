@@ -3,7 +3,7 @@
 // Usage: node scripts/publish-data.ts [--upload] [--force]
 //
 // Reads data/ (made by "npm run build-data") and writes two files to dist-data/:
-// - poe2-data.json.gz: one JSON object { meta, pages, bases, mods: { <Page>: PageMods } },
+// - poe2-data.json.gz: one JSON object { meta, pages, bases, mods: { <Page>: PageMods }, keywords },
 //   compressed with gzip. The parts have the same slim shapes as app/public/data/.
 // - manifest.json: what the app reads first. It has the data date, the versions, the size and
 //   the SHA-256 hash of the .gz file. The app downloads the .gz file only when the date is newer,
@@ -44,6 +44,14 @@ export interface DataManifest {
   sha256: string
   file: string
   minAppVersion: string
+}
+
+/** Things that are not fatal but should be fixed. Returns one message per warning. */
+export function bundleWarnings(bundle: DataBundle): string[] {
+  const warnings: string[] = []
+  const count = bundle.keywords && typeof bundle.keywords === 'object' ? Object.keys(bundle.keywords).length : 0
+  if (count === 0) warnings.push('the bundle has no keyword cards (data/keywords.json is missing or empty). The app shows no hover cards. Run "npm run build-data".')
+  return warnings
 }
 
 /**
@@ -146,7 +154,10 @@ export function upload(m: DataManifest, outDir: string = DIST_DIR): void {
 
 if (import.meta.main) {
   try {
-    const problems = checkBundle(buildBundle(SRC_DIR), bundledPageCount())
+    const bundle = buildBundle(SRC_DIR)
+    const problems = checkBundle(bundle, bundledPageCount())
+    for (const w of bundleWarnings(bundle)) console.warn(`WARNING: ${w}`)
+    if (bundle.keywords) console.log(`${Object.keys(bundle.keywords).length} keyword cards`)
     const m = buildDataRelease()
     console.log(`Wrote ${path.relative(ROOT, path.join(DIST_DIR, BUNDLE_FILE))} (${(m.size / 1024 / 1024).toFixed(2)} MB, sha256 ${m.sha256})`)
     console.log(`Wrote ${path.relative(ROOT, path.join(DIST_DIR, MANIFEST_FILE))} (data ${m.dataDate}, poe2db ${m.poe2dbVersion ?? '?'})`)

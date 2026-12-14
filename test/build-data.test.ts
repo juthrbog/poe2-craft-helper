@@ -21,6 +21,12 @@ import {
   normalizeWeight,
   parseRanges,
   readPageOpt,
+  extractHoverRefs,
+  hoverId,
+  hoverUrl,
+  keywordRefs,
+  parseKeywordCard,
+  USER_AGENT,
 } from '../scripts/build-data.ts'
 import type { PageOpt } from '../scripts/build-data.ts'
 import { existsSync, readFileSync } from 'node:fs'
@@ -314,4 +320,128 @@ test('data/meta.json from the last build has the right shape', { skip: !existsSy
   assert.match(meta.dataDate, /^\d{4}-\d{2}-\d{2}$/)
   assert.ok(!Number.isNaN(Date.parse(meta.builtAt)))
   assert.deepEqual(meta.sources, ['poe2db.tw', 'repoe-fork.github.io/poe2'])
+})
+
+// --- Keyword hover cards ----------------------------------------------------
+
+const HOVER_DIR = fileURLToPath(new URL('./fixtures/hover/', import.meta.url))
+const KEYWORDS_FILE = fileURLToPath(new URL('../data/keywords.json', import.meta.url))
+const hoverFixture = (name: string) => readFileSync(HOVER_DIR + name, 'utf8')
+
+// Real mod objects from the Rings page (perfect_essence pool) and the Diamond page (liquid pool).
+const ABYSS_ESSENCE_MOD = {
+  Name: '<a class="item_currency StackableCurrency" data-hover="?s=LZ4ujEwczH1eI1RJbDusNOYnyCnyc%2BhHPEcF4wUdI6cCZGP9L2Co%2FarLbMKBKX9AjpQEAy6TKhor4zKPmwFz23RBNjnu1slYpXG" href="Essence_of_the_Abyss"><img loading="lazy" decoding="async" src="https://cdn.poe2db.tw/image/Art/2DItems/Currency/Essence/AbyssalEssence.webp" alt="AbyssalEssence" height="16" />Essence of the Abyss</a>',
+  Level: '1', ModGenerationTypeID: '2', ModFamilyList: ['AbyssalMark'],
+  str: '<span class="KeywordPopups" data-hover="?s=LZ4ujEwczH8fIdDA7bvjeiRmjWnyc%2BlGvsXELkXIrSbDZCwtIyT">Mark of the Abyssal Lord</span>',
+}
+const NESTED_KEYWORD = '<span class="KeywordPopups" data-hover="?s=LZ4ujEwczH8fIdDA7bvjeiRmjWnycOoBP8PE5w4NKOrA4mSr72fsOqpJg%3D%3D"><span class=\'mod-value\'>+1</span> Suffix Modifier allowed</span>'
+
+test('USER_AGENT names the tool and says non-commercial', () => {
+  assert.equal(USER_AGENT, 'poe2-craft-helper/0.3 (personal, non-commercial)')
+})
+
+test('hoverId: short, stable, and the same for the escaped and the plain value', () => {
+  const a = hoverId('?s=LZ4ujEwczH8fIdDA7bvjeiRmjWnycOoBP8PE5w4NKOrA4mSr72fsOqpJg%3D%3D')
+  assert.match(a, /^[0-9a-f]{12}$/)
+  assert.equal(hoverId('?s=LZ4ujEwczH8fIdDA7bvjeiRmjWnycOoBP8PE5w4NKOrA4mSr72fsOqpJg=='), a)
+  assert.notEqual(hoverId('?s=LZ4ujEwczH8fIdDA7bvjeiRmjWnycGxGuMd'), a)
+})
+
+test('hoverUrl keeps the data-hover value as it is in the page', () => {
+  assert.equal(hoverUrl('?s=LZ4a%2Fb%3D%3D'), 'https://poe2db.tw/us/hover?s=LZ4a%2Fb%3D%3D')
+  // Some keywords link to a card file on the poe2db CDN.
+  const cdn = 'https://cdn.poe2db.tw/cache2/us/Poe_Data_KeywordPopups_hover/506ad8c8564ff0db7ba6b6af40c541950f4b44fcc79b3abc1f46be8afee70f46'
+  assert.equal(hoverUrl(cdn), cdn)
+  assert.match(hoverId(cdn), /^[0-9a-f]{12}$/)
+  assert.equal(hoverUrl('https://example.com/hover'), null)
+  assert.equal(hoverUrl('https://poe2db.tw.example.com/x'), null)
+})
+
+test('extractHoverRefs: nested tags, images and elements without data-hover', () => {
+  assert.deepEqual(extractHoverRefs(NESTED_KEYWORD), [
+    { text: '+1 Suffix Modifier allowed', hover: '?s=LZ4ujEwczH8fIdDA7bvjeiRmjWnycOoBP8PE5w4NKOrA4mSr72fsOqpJg%3D%3D' },
+  ])
+  const name = extractHoverRefs(ABYSS_ESSENCE_MOD.Name)
+  assert.equal(name.length, 1)
+  assert.equal(name[0].text, 'Essence of the Abyss')
+  assert.deepEqual(extractHoverRefs(PRIME.str), [])
+  assert.deepEqual(extractHoverRefs(OYSTER.str).map((r) => r.text), ['Armour'])
+})
+
+test('keywordRefs: order of appearance, no duplicates, only text that is in the mod line', () => {
+  const html =
+    '<span class="KeywordPopups" data-hover="?s=B">Cold</span> and <span class="KeywordPopups" data-hover="?s=A">Fire</span>, ' +
+    '<span class="KeywordPopups" data-hover="?s=A">Fire</span> again, <span class="KeywordPopups" data-hover="?s=A">Rare</span>'
+  const hovers = new Map<string, string>()
+  const refs = keywordRefs(html, htmlToText(html), hovers)
+  assert.deepEqual(refs.map((r) => r.text), ['Cold', 'Fire', 'Rare'])
+  assert.equal(refs[1].id, refs[2].id) // poe2db uses one card for "Magic", "Rare" and "Rarity"
+  assert.equal(hovers.get(refs[0].id), '?s=B')
+  assert.equal(hovers.size, 2)
+  assert.deepEqual(keywordRefs(html, 'nothing here'), [])
+})
+
+test('normalizePool stores keywords and the nameRef of essence mods', () => {
+  const hovers = new Map<string, string>()
+  const [abyss] = normalizePool('perfect_essence', [ABYSS_ESSENCE_MOD], null, hovers)
+  assert.equal(abyss.name, 'Essence of the Abyss')
+  assert.deepEqual(abyss.keywords, [{ text: 'Mark of the Abyssal Lord', id: hoverId('?s=LZ4ujEwczH8fIdDA7bvjeiRmjWnyc%2BlGvsXELkXIrSbDZCwtIyT') }])
+  assert.equal(abyss.nameRef?.text, 'Essence of the Abyss')
+  assert.equal(hovers.size, 2)
+  const [oyster, prime] = normalizePool('normal', [OYSTER, PRIME])
+  assert.deepEqual(oyster.keywords?.map((k) => k.text), ['Armour'])
+  assert.equal(oyster.nameRef, undefined)
+  assert.equal('keywords' in prime, false)
+})
+
+test('parseKeywordCard: keyword card with one paragraph (Mark of the Abyssal Lord)', () => {
+  assert.deepEqual(parseKeywordCard(hoverFixture('mark-of-the-abyssal-lord.html')), {
+    title: 'Mark of the Abyssal Lord',
+    text: 'Desecrating an item with the Mark of the Abyssal Lord modifier always removes that modifier, replacing it with an Unrevealed Desecrated modifier of a higher tier.',
+  })
+})
+
+test('parseKeywordCard: two paragraphs, entities and dashes (Resistances)', () => {
+  const card = parseKeywordCard(hoverFixture('resistances.html'))!
+  assert.equal(card.title, 'Resistances')
+  const paras = card.text.split('\n\n')
+  assert.equal(paras.length, 2)
+  assert.match(paras[0], /^Resistances reduce damage taken of the corresponding damage type — Fire, Cold, Lightning or Chaos — up to a Maximum\./)
+  assert.match(paras[0], /Equipment, Passives & Quest items\.$/)
+  assert.match(paras[1], /^Your Elemental Resistances are lowered/)
+  assert.ok(!/[<>]| {2}/.test(card.text))
+})
+
+test('parseKeywordCard: single line breaks stay inside a paragraph', () => {
+  const card = parseKeywordCard(hoverFixture('allowed-modifier-count.html'))!
+  assert.equal(card.title, 'Changes to Allowed Modifier Count')
+  assert.equal(card.text.split('\n\n').length, 1)
+  assert.equal(card.text.split('\n').length, 3)
+  assert.match(card.text, /\n• An item with \+1 Suffix Modifier allowed/)
+})
+
+test('parseKeywordCard: currency card (Essence of the Abyss) without stack and usage lines', () => {
+  assert.deepEqual(parseKeywordCard(hoverFixture('essence-of-the-abyss.html')), {
+    title: 'Essence of the Abyss',
+    text: 'Removes a random modifier and augments a Rare item with a new guaranteed modifier\n\nEquipment: Mark of the Abyssal Lord',
+  })
+})
+
+test('parseKeywordCard: empty or unknown HTML gives null', () => {
+  assert.equal(parseKeywordCard(''), null)
+  assert.equal(parseKeywordCard('<div class="d-flex"></div>'), null)
+})
+
+test('data/keywords.json from the last build has the cards', { skip: !existsSync(KEYWORDS_FILE) && 'run npm run build-data' }, () => {
+  const index = JSON.parse(readFileSync(KEYWORDS_FILE, 'utf8')) as Record<string, { title: string; text: string }>
+  const cards = Object.entries(index)
+  assert.ok(cards.length > 100, `only ${cards.length} cards`)
+  for (const [id, c] of cards) {
+    assert.match(id, /^[0-9a-f]{12}$/)
+    assert.equal(typeof c.title, 'string')
+    assert.ok(c.title.length > 0)
+    assert.equal(typeof c.text, 'string')
+  }
+  const titles = new Set(cards.map(([, c]) => c.title))
+  for (const t of ['Mark of the Abyssal Lord', 'Resistances', 'Essence of the Abyss']) assert.ok(titles.has(t), t)
 })

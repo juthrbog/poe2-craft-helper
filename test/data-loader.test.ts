@@ -3,10 +3,12 @@ import assert from 'node:assert/strict'
 import {
   appData,
   chooseSource,
+  cleanKeywords,
   configureDataLoader,
   dataSource,
   formatDataLine,
   loadCore,
+  loadKeywords,
   loadMeta,
   loadPage,
   parseBundle,
@@ -163,4 +165,61 @@ test('statusDiffers: reload only when the Rust side uses other data', () => {
   assert.equal(statusDiffers(null, 'bundled', META), false)
   assert.equal(statusDiffers({ source: 'other' }, 'bundled', META), false)
   assert.equal(statusDiffers({ source: 'bundled', meta: null }, 'bundled', null), false)
+})
+
+const CARDS = { k1: { title: 'Resistances', text: 'One.\n\nTwo.' } }
+
+/** Runs fn with console.warn silenced (a missing keywords file logs a warning). */
+async function quiet<T>(fn: () => Promise<T>): Promise<T> {
+  const orig = console.warn
+  console.warn = () => {}
+  try {
+    return await fn()
+  } finally {
+    console.warn = orig
+  }
+}
+
+test('cleanKeywords keeps only well-formed cards', () => {
+  assert.deepEqual(cleanKeywords(CARDS), CARDS)
+  assert.deepEqual(cleanKeywords({ a: { title: 'A', text: 'a', extra: 1 }, b: { title: 1, text: 'b' }, c: null, d: 'x' }), { a: { title: 'A', text: 'a' } })
+  assert.deepEqual(cleanKeywords(JSON.parse('{"__proto__": {"title": "x", "text": "y"}}')), {})
+  for (const bad of [null, undefined, [], 'x', 3]) assert.deepEqual(cleanKeywords(bad), {})
+})
+
+test('loadKeywords: bundled keywords.json, cached', async () => {
+  const f = fakeFiles()
+  configureDataLoader({
+    fetchJson: async (path) => (path === 'keywords.json' ? (f.calls.push(path), CARDS) : f.fetchJson(path)),
+  })
+  assert.deepEqual(await loadKeywords(), CARDS)
+  assert.deepEqual(await loadKeywords(), CARDS)
+  assert.equal(f.calls.filter((c) => c === 'keywords.json').length, 1)
+})
+
+test('loadKeywords: a missing keywords.json gives an empty index', async () => {
+  const f = fakeFiles()
+  configureDataLoader({ fetchJson: f.fetchJson })
+  assert.deepEqual(await quiet(() => loadKeywords()), {})
+  // The rest of the data still loads.
+  assert.equal((await loadPage('Belts')).source, 'bundled')
+})
+
+test('loadKeywords: from the downloaded bundle; a bundle without cards falls back to the bundled keywords.json', async () => {
+  const f = fakeFiles()
+  configureDataLoader({ fetchJson: f.fetchJson, getDownloadedBundle: async () => JSON.stringify({ ...BUNDLE, keywords: CARDS }) })
+  assert.deepEqual(parseBundle(JSON.stringify({ ...BUNDLE, keywords: CARDS }))?.keywords, CARDS)
+  assert.deepEqual(await loadKeywords(), CARDS)
+  assert.deepEqual(f.calls, [], 'the cards of the bundle are used; no file is fetched')
+
+  // No "keywords" key, an empty one or a bad one: use the bundled file (the ids are stable hashes).
+  const withFile = async (path: string) => (path === 'keywords.json' ? CARDS : f.fetchJson(path))
+  for (const keywords of [undefined, {}, 'bad']) {
+    configureDataLoader({ fetchJson: withFile, getDownloadedBundle: async () => JSON.stringify({ ...BUNDLE, keywords }) })
+    assert.deepEqual(await loadKeywords(), CARDS, `keywords: ${JSON.stringify(keywords)}`)
+  }
+
+  // No cards in the bundle and no bundled file: an empty index, no error.
+  configureDataLoader({ fetchJson: f.fetchJson, getDownloadedBundle: async () => JSON.stringify(BUNDLE) })
+  assert.deepEqual(await quiet(() => loadKeywords()), {})
 })

@@ -3,14 +3,15 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { loadData } from '../src/data.ts'
-import { buildView, noItemMessage, poolLabel, unmatchedForPool } from '../app/view.ts'
-import type { AppData, FamilyView, PanelView } from '../app/view.ts'
+import { buildView, mergeSameRows, noItemMessage, poolLabel, uniqueTiers, unmatchedForPool } from '../app/view.ts'
+import type { AppData, FamilyView, PanelView, TierView } from '../app/view.ts'
 import { slimPageMods } from '../scripts/build-app-data.ts'
 import type { PageMods } from '../src/types.ts'
 
 const fixture = (name: string) => readFileSync(fileURLToPath(new URL(`./fixtures/${name}`, import.meta.url)), 'utf8')
 const BELT = fixture('real-1.0-rare-belt-advanced.txt')
 const ARMOUR = fixture('rare-body-armour-str.txt')
+const RING = fixture('magic-prismatic-ring.txt')
 
 const d = loadData()
 const data: AppData = { pages: d.pages, bases: d.bases, pageMods: (p) => d.loadPageMods(p) }
@@ -182,4 +183,111 @@ test('unmatchedForPool keeps everything in the normal pool', () => {
   const list = ['suffix "of X": +1 to Y', 'prefix "of X": +1 to Z', 'plain line']
   assert.deepEqual(unmatchedForPool(list, 'normal', fams), list)
   assert.deepEqual(unmatchedForPool(list, 'essence', fams), ['prefix "of X": +1 to Z', 'plain line'])
+})
+
+test('buildView: magic Prismatic Ring (Virile, of Banishment)', () => {
+  const v = result(buildView(RING, data))
+  assert.equal(v.header.baseType, 'Prismatic Ring')
+  assert.equal(v.header.name, 'Virile Prismatic Ring of Banishment')
+  assert.deepEqual(v.header.prefixes, { used: 1, limit: 1 })
+  assert.deepEqual(v.header.suffixes, { used: 1, limit: 1 })
+  assert.deepEqual([...v.prefixes, ...v.suffixes].filter((f) => f.onItem).map((f) => f.onItem!.name).sort(), ['Virile', 'of Banishment'])
+  assert.deepEqual(v.unmatched, [])
+  assert.ok(v.pools.some((p) => p.id === 'essence'))
+  assert.ok(v.pools.some((p) => p.id === 'perfect_essence'))
+})
+
+test('buildView: Rings essence pools have no duplicate tiers', () => {
+  for (const pool of ['essence', 'perfect_essence']) {
+    const v = result(buildView(RING, data, pool))
+    assert.equal(v.pool, pool)
+    for (const f of [...v.prefixes, ...v.suffixes]) {
+      const keys = f.tiers.map((t) => JSON.stringify([t.tier, t.name, t.level, t.text, t.aboveIlvl]))
+      assert.equal(new Set(keys).size, keys.length, `${pool} ${f.family}`)
+      assert.ok(f.tiers.includes(f.best), 'best is one of the tiers')
+    }
+  }
+  // Perfect essences have one tier per family: the rows have nothing more to show.
+  const pe = result(buildView(RING, data, 'perfect_essence'))
+  const abyss = pe.prefixes.find((f) => f.best.name === 'Essence of the Abyss')
+  assert.ok(abyss, 'the Essence of the Abyss prefix is in the perfect essence pool')
+  assert.equal(abyss.best.text, 'Mark of the Abyssal Lord')
+  assert.equal(abyss.tiers.length, 1)
+  // Normal essences still have several tiers.
+  const e = result(buildView(RING, data, 'essence'))
+  assert.ok(e.prefixes.some((f) => f.tiers.length > 1))
+})
+
+test('buildView: Rings essence pools have no two identical rows', () => {
+  for (const pool of ['essence', 'perfect_essence']) {
+    const v = result(buildView(RING, data, pool))
+    for (const side of [v.prefixes, v.suffixes]) {
+      const keys = side.map((f) => JSON.stringify(f.tiers.map((t) => [t.name, t.level, t.text, t.aboveIlvl])))
+      assert.equal(new Set(keys).size, keys.length, `${pool}: identical rows`)
+      const ids = side.map((f) => f.id)
+      assert.equal(new Set(ids).size, ids.length, 'row ids are unique')
+    }
+  }
+  // Essence of the Infinite (Strength, Dexterity or Intelligence) is in three families on poe2db.
+  const e = result(buildView(RING, data, 'essence'))
+  const inf = e.suffixes.filter((f) => f.best.name.endsWith('Essence of the Infinite'))
+  assert.equal(inf.length, 1, 'one row for Essence of the Infinite')
+  assert.equal(inf[0].tiers.length, 3)
+  // Essence of the Abyss can be a prefix or a suffix: one row on each side is correct.
+  const pe = result(buildView(RING, data, 'perfect_essence'))
+  assert.equal(pe.prefixes.filter((f) => f.best.name === 'Essence of the Abyss').length, 1)
+  assert.equal(pe.suffixes.filter((f) => f.best.name === 'Essence of the Abyss').length, 1)
+  // The normal pool is not merged.
+  const n = result(buildView(RING, data, 'normal'))
+  assert.ok(n.prefixes.length > 0)
+})
+
+test('mergeSameRows keeps the first row and takes the on-item mark', () => {
+  const tier = (onItem = false): TierView => ({ tier: 1, name: 'E', level: 10, text: '+1 to X', weight: null, onItem, aboveIlvl: false })
+  const row = (family: string, onItem: boolean, type: 'prefix' | 'suffix' = 'suffix'): FamilyView => {
+    const t = tier(onItem)
+    return { id: '', family, type, best: t, tiers: [t], onItem: onItem ? { name: 'E', tier: 1 } : null }
+  }
+  const out = mergeSameRows([row('Str', false), row('Dex', true), row('Int', false, 'prefix')])
+  assert.deepEqual(out.map((f) => [f.family, f.type]), [['Str', 'suffix'], ['Int', 'prefix']])
+  assert.deepEqual(out[0].onItem, { name: 'E', tier: 1 })
+  assert.equal(out[0].best.onItem, true)
+})
+
+test('buildView: identical essence tiers are shown once (body armour Essence of Enhancement)', () => {
+  const v = result(buildView(ARMOUR, data, 'essence'))
+  const f = v.prefixes.find((x) => x.best.name.endsWith('Essence of Enhancement'))
+  assert.ok(f, 'Essence of Enhancement is in the essence pool')
+  assert.deepEqual(
+    f.tiers.map((t) => t.name),
+    ['Greater Essence of Enhancement', 'Essence of Enhancement', 'Lesser Essence of Enhancement'],
+  )
+})
+
+test('uniqueTiers keeps the first copy and the on-item mark', () => {
+  const t = (name: string, onItem = false): TierView => ({ tier: 1, name, level: 10, text: '+1 to X', weight: null, onItem, aboveIlvl: false })
+  const out = uniqueTiers([t('A'), t('A', true), t('B'), t('A')])
+  assert.deepEqual(out.map((x) => [x.name, x.onItem]), [['A', true], ['B', false]])
+  // A tier above the item level is not the same as a reachable one.
+  assert.equal(uniqueTiers([t('A'), { ...t('A'), aboveIlvl: true }]).length, 2)
+})
+
+test('buildView: keywords and nameRef of the mods reach the tier views', () => {
+  const rings = d.loadPageMods('Rings')
+  const withRefs: PageMods = {
+    ...rings,
+    mods: rings.mods.map((m) =>
+      m.name === 'Essence of the Abyss'
+        ? { ...m, keywords: [{ text: 'Mark of the Abyssal Lord', id: 'k-mark' }], nameRef: { text: 'Essence of the Abyss', id: 'k-ess' } }
+        : { ...m, keywords: undefined, nameRef: undefined },
+    ),
+  }
+  const refData: AppData = { ...data, pageMods: (p) => (p === 'Rings' ? withRefs : data.pageMods(p)) }
+  const v = result(buildView(RING, refData, 'perfect_essence'))
+  const abyss = v.prefixes.find((f) => f.best.name === 'Essence of the Abyss')!
+  assert.deepEqual(abyss.best.keywords, [{ text: 'Mark of the Abyssal Lord', id: 'k-mark' }])
+  assert.deepEqual(abyss.best.nameRef, { text: 'Essence of the Abyss', id: 'k-ess' })
+  const other = v.suffixes.find((f) => f.best.name === 'Essence of Hysteria')!
+  assert.equal('keywords' in other.best, false, 'no empty keywords key')
+  assert.equal('nameRef' in other.best, false)
 })

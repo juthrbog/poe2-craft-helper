@@ -27,7 +27,12 @@ The script writes these files:
 - `data/pages.json`: the list of poe2db item class pages.
 - `data/bases.json`: the base items and the page for each base.
 - `data/mods/<Page>.json`: the mods of one page.
+- `data/keywords.json`: the hover cards. A hover card is a short text that explains a game word, for example "Fire Resistance". See [Keyword cards](#keyword-cards).
 - `data/meta.json`: facts about this build of the data. `dataDate` is the UTC date of the newest downloaded page. `poe2dbVersion` and `repoeVersion` are the game versions that poe2db and RePoE show. The script reads them from the poe2db home page and the RePoE index page. It saves these pages in `data/raw/` too. If it cannot find a version, the value is `null`.
+
+### Keyword cards
+
+poe2db marks some words in the mod text, for example "Fire Resistance" or "Mark of the Abyssal Lord". It also links the name of each essence mod to its essence. For each marked word, poe2db has a hover card: a title and a short explanation. The script downloads each card one time into `data/raw/hover/` and writes all cards to `data/keywords.json`. It uses the same limit of one request every 1.5 seconds. If a card fails, the script writes a message, leaves out the card, and continues. At the end, it shows how many cards failed.
 
 ## Use the tool
 
@@ -92,7 +97,9 @@ The app ships the data. The app can also download newer data. See [Data updates]
 2. Start the app. It shows an icon in the system tray. It has no main window.
 3. In the game, put the mouse on an item and press Alt+D.
 
-The panel shows the item, the open prefix and suffix slots, and the mods that the item can roll. Click a row to see all tiers of that family. Gray tiers need a higher item level. The buttons below the header change the mod pool, for example Essence or Desecrated. Press Esc or click × to close the panel. The game keeps the keyboard focus while the panel is open.
+The panel shows the item, the open prefix and suffix slots, and the mods that the item can roll. Click a row to see all tiers of that family. Rows with only one tier do not expand. Gray tiers need a higher item level. The buttons below the header change the mod pool, for example Essence or Desecrated. Press Esc or click × to close the panel. The game keeps the keyboard focus while the panel is open.
+
+A word with a dotted underline has a keyword card, for example "Fire Resistance". Put the mouse on the word to see what it means. For an essence mod, put the mouse on the mod name to see the card of the essence. The text of the cards comes from poe2db.tw.
 
 If the game is not the active window, Alt+D does not send a key. The app reads the item text that is on the clipboard now. The tray menu item "Show from clipboard" does the same.
 

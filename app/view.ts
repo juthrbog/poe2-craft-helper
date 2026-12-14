@@ -12,7 +12,7 @@ import {
   slotLimits,
   statTemplate,
 } from '../src/lookup.ts'
-import type { BaseIndex, FamilyGroup, ModTier, PageInfo, PageMods, ParsedItem, PossibleModsResult } from '../src/types.ts'
+import type { BaseIndex, FamilyGroup, KeywordRef, ModTier, PageInfo, PageMods, ParsedItem, PossibleModsResult } from '../src/types.ts'
 
 export interface AppData {
   pages: PageInfo[]
@@ -31,6 +31,10 @@ export interface TierView {
   onItem: boolean
   /** True when the tier needs a higher item level than the item has. */
   aboveIlvl: boolean
+  /** Words in text that have a hover card (see app/ui.ts). Missing when there are none. */
+  keywords?: KeywordRef[]
+  /** Hover card for the mod name, for example the essence of an essence mod. */
+  nameRef?: KeywordRef
 }
 
 export interface FamilyView {
@@ -39,7 +43,10 @@ export interface FamilyView {
   family: string
   type: 'prefix' | 'suffix'
   best: TierView
-  /** Every tier, highest level first: the tiers above the item level (aboveIlvl), then the ones the item can roll. */
+  /**
+   * Every tier, highest level first: the tiers above the item level (aboveIlvl), then the ones
+   * the item can roll. Identical tiers are shown once. With only one tier the row does not expand.
+   */
   tiers: TierView[]
   onItem: { name: string; tier: number | null } | null
 }
@@ -149,7 +156,7 @@ export function unmatchedForPool(unmatched: string[], activePool: string, famili
 }
 
 function tierView(t: ModTier, onItem: FamilyGroup['onItem'], aboveIlvl: boolean): TierView {
-  return {
+  const v: TierView = {
     tier: t.tier,
     name: t.name,
     level: t.level,
@@ -158,21 +165,76 @@ function tierView(t: ModTier, onItem: FamilyGroup['onItem'], aboveIlvl: boolean)
     onItem: isOnItemTier(t, onItem),
     aboveIlvl,
   }
+  if (t.keywords && t.keywords.length > 0) v.keywords = t.keywords
+  if (t.nameRef) v.nameRef = t.nameRef
+  return v
 }
 
-function familyViews(groups: FamilyGroup[], allGroups: FamilyGroup[], ilvl: number | null): FamilyView[] {
-  return groups
+/**
+ * Drops tiers that look the same as an earlier one (same tier, name, level, text and weight).
+ * Some pools (for example essences) list one mod more than once.
+ */
+export function uniqueTiers(tiers: TierView[]): TierView[] {
+  const seen = new Map<string, TierView>()
+  const out: TierView[] = []
+  for (const t of tiers) {
+    const key = JSON.stringify([t.tier, t.name, t.level, t.text, t.weight, t.aboveIlvl])
+    const first = seen.get(key)
+    if (first) {
+      // Keep the "on item" mark if any copy has it.
+      if (t.onItem) first.onItem = true
+      continue
+    }
+    const copy = { ...t }
+    seen.set(key, copy)
+    out.push(copy)
+  }
+  return out
+}
+
+/**
+ * Merges rows of the same type that show the same tiers (same name, level and text). In the
+ * essence pools one essence can be in more than one family: "Essence of the Infinite" gives
+ * Strength, Dexterity or Intelligence, and poe2db lists it once for each family. The merged row
+ * keeps the first family's name and is "on item" when any of the merged rows is.
+ */
+export function mergeSameRows(rows: FamilyView[]): FamilyView[] {
+  const byKey = new Map<string, FamilyView>()
+  const out: FamilyView[] = []
+  for (const f of rows) {
+    const key = JSON.stringify([f.type, f.tiers.map((t) => [t.name, t.level, t.text, t.aboveIlvl])])
+    const first = byKey.get(key)
+    if (!first) {
+      byKey.set(key, f)
+      out.push(f)
+      continue
+    }
+    if (!first.onItem && f.onItem) {
+      first.onItem = f.onItem
+      first.tiers.forEach((t, i) => {
+        if (f.tiers[i]?.onItem) t.onItem = true
+      })
+    }
+  }
+  return out
+}
+
+function familyViews(groups: FamilyGroup[], allGroups: FamilyGroup[], ilvl: number | null, merge: boolean): FamilyView[] {
+  const rows = groups
     .filter((g) => g.tiers.length > 0)
-    .map((g, i) => {
+    .map((g) => {
       // Tiers above the item level come from the same family and stat shape in the "all levels" result.
       const shape = shapeOf(g.tiers[0].text)
       const full = allGroups.find((a) => a.type === g.type && a.family === g.family && a.tiers.length > 0 && shapeOf(a.tiers[0].text) === shape)
       const above = ilvl === null || !full ? [] : full.tiers.filter((t) => t.level > ilvl)
       const reachable = g.tiers.map((t) => tierView(t, g.onItem, false))
       // Highest level first, like the tier numbers: the greyed tiers above the item level come first.
-      const tiers = [...above.map((t) => tierView(t, g.onItem, true)), ...reachable]
-      return { id: `${g.type}-${i}`, family: g.family, type: g.type, best: reachable[0], tiers, onItem: g.onItem }
+      const tiers = uniqueTiers([...above.map((t) => tierView(t, g.onItem, true)), ...reachable])
+      // best is the first tier the item can roll (the same object as in tiers).
+      const best = tiers.find((t) => !t.aboveIlvl)!
+      return { id: '', family: g.family, type: g.type, best, tiers, onItem: g.onItem }
     })
+  return (merge ? mergeSameRows(rows) : rows).map((f, i) => ({ ...f, id: `${f.type}-${i}` }))
 }
 
 function notesOf(item: ParsedItem): string[] {
@@ -232,8 +294,9 @@ export function buildView(text: string, data: AppData, pool: string = 'normal', 
     poolViews.push({ id, label: poolLabel(id), prefixes: n.prefixes, suffixes: n.suffixes, active: id === activePool })
   }
 
-  const prefixes = familyViews(res.prefixes, all.prefixes, item.itemLevel)
-  const suffixes = familyViews(res.suffixes, all.suffixes, item.itemLevel)
+  const merge = activePool !== 'normal'
+  const prefixes = familyViews(res.prefixes, all.prefixes, item.itemLevel, merge)
+  const suffixes = familyViews(res.suffixes, all.suffixes, item.itemLevel, merge)
   const unmatched = unmatchedForPool(res.unmatched ?? [], activePool, [...prefixes, ...suffixes])
   const advanced = item.mods.some((m) => m.source === 'prefix' || m.source === 'suffix')
   const unmatchedNote =

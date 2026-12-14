@@ -33,3 +33,13 @@ Source: https://github.com/Sidekick-Poe/Sidekick, PoE2 parser tests (`*Parsing.c
 - `hand-rare-body-armour-virile.txt`. A 1.0 style str body armour with the "Virile" life prefix. Base names are real; values are made up.
 - `hand-rare-gloves-unrevealed-desecrated.txt`. Has an unrevealed "Desecrated Suffix" line. The exact game format for unrevealed desecrated mods is a guess, based on the `VEILED_SUFFIX` string ("Desecrated Suffix") in Exiled Exchange 2 client strings.
 - `hand-plain-rare-ring-crlf.txt`. Plain format with `(implicit)` marker and Corrupted. The file uses CRLF line ends on purpose. Do not convert it to LF.
+- `magic-prismatic-ring.txt`. A Magic "Virile Prismatic Ring of Banishment", item level 55, like an item that a user reported. The implicit is the real Prismatic Ring implicit (`RingImplicitAllResistances1` in RePoE). "Virile" and "of Banishment" are real Rings mods on poe2db. The rolled values, the header tags and the level requirement are made up.
+
+## Hover cards
+
+The files in `hover/` are hover cards from poe2db.tw, saved as they came. poe2db shows these cards when you move the mouse over a keyword or an item name. The tests read them to check the card parser.
+
+- `mark-of-the-abyssal-lord.html`: a keyword card with one paragraph.
+- `resistances.html`: a keyword card with two paragraphs.
+- `allowed-modifier-count.html`: a keyword card with line breaks in one paragraph.
+- `essence-of-the-abyss.html`: an item card (currency).

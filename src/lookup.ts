@@ -5,6 +5,7 @@ import type {
   BaseIndex,
   BaseInfo,
   FamilyGroup,
+  KeywordRef,
   ModEntry,
   ModTier,
   PageInfo,
@@ -208,9 +209,14 @@ export function possibleMods(page: PageMods, item: ParsedItem, baseTags: string[
       groups.set(key, g)
     }
     const tier: ModTier = { name: m.name, level: m.level, tier: m.tier, text: m.text, ranges: m.ranges, weight: m.weight }
+    if (m.keywords && m.keywords.length > 0) tier.keywords = m.keywords
+    if (m.nameRef) tier.nameRef = m.nameRef
     g.tiers.push(tier)
   }
-  for (const g of groups.values()) g.tiers.sort((a, b) => b.level - a.level || a.tier - b.tier)
+  for (const g of groups.values()) {
+    g.tiers.sort((a, b) => b.level - a.level || a.tier - b.tier)
+    addGroupRefs(g)
+  }
 
   // Find which mods are on the item.
   const { matches, unmatched } = matchItemMods(page, item, groups)
@@ -447,6 +453,22 @@ function matchItemMods(page: PageMods, item: ParsedItem, groups: Map<string, Fam
     }
   }
   return { matches: out, unmatched }
+}
+
+/** Sets the keywords (all tiers, no duplicates) and the nameRef (first tier that has one) of a group. */
+function addGroupRefs(g: FamilyGroup): void {
+  const keywords: KeywordRef[] = []
+  const seen = new Set<string>()
+  for (const t of g.tiers) {
+    for (const k of t.keywords ?? []) {
+      const key = `${k.id}\u0000${k.text}`
+      if (seen.has(key)) continue
+      seen.add(key)
+      keywords.push(k)
+    }
+    if (!g.nameRef && t.nameRef) g.nameRef = t.nameRef
+  }
+  if (keywords.length > 0) g.keywords = keywords
 }
 
 function describeMod(mod: ParsedMod): string {

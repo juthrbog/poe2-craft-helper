@@ -347,3 +347,67 @@ test('possibleMods: advanced mods from an older patch are reported as unmatched'
   assert.equal(res.unmatched!.length, 1)
   assert.match(res.unmatched![0], /Malignant.*Chaos Damage/)
 })
+
+// --- keyword refs -------------------------------------------------------------
+
+test('possibleMods carries keywords and nameRef to the tiers and the groups', () => {
+  const fire = { text: 'Fire', id: 'aaaaaaaaaaaa' }
+  const res = { text: 'Resistance', id: 'bbbbbbbbbbbb' }
+  const ess = { text: 'Essence of Fire', id: 'cccccccccccc' }
+  const page: PageMods = {
+    page: 'Test',
+    itemClass: 'Tests',
+    tag: null,
+    source: '',
+    fetchedAt: '',
+    mods: [
+      mod({ name: 'Low', level: 1, tier: 2, text: '+(1-5)% to Fire Resistance', family: 'FireRes', keywords: [fire, res] }),
+      mod({ name: 'High', level: 10, tier: 1, text: '+(6-9)% to Fire Resistance', family: 'FireRes', keywords: [fire], nameRef: ess }),
+      mod({ name: 'Plain', family: 'P', text: '+(1-2) to P' }),
+    ],
+  }
+  const out = possibleMods(page, emptyItem({ rarity: 'Rare', itemLevel: 50 }))
+  const g = out.prefixes.find((x) => x.family === 'FireRes')!
+  assert.deepEqual(g.tiers.map((t) => t.keywords), [[fire], [fire, res]])
+  assert.deepEqual(g.tiers[0].nameRef, ess)
+  assert.equal(g.tiers[1].nameRef, undefined)
+  assert.deepEqual(g.keywords, [fire, res])
+  assert.deepEqual(g.nameRef, ess)
+  const plain = out.prefixes.find((x) => x.family === 'P')!
+  assert.equal('keywords' in plain, false)
+  assert.equal('keywords' in plain.tiers[0], false)
+})
+
+test('magic Prismatic Ring: both mods on the item, keywords on the real Rings data', () => {
+  const item = fixture('magic-prismatic-ring.txt')
+  assert.equal(item.rarity, 'Magic')
+  assert.equal(item.itemLevel, 55)
+  assert.equal(findBase(item, data.bases)?.name, 'Prismatic Ring')
+  const page = resolvePage(item, data.bases, data.pages)!
+  assert.equal(page.page, 'Rings')
+  const res = possibleMods(data.loadPageMods('Rings'), item, baseTagsOf(item))
+  assert.deepEqual(onItem(res.prefixes), ['IncreasedLife:Virile'])
+  assert.deepEqual(onItem(res.suffixes), ['ChaosResistance:of Banishment'])
+  assert.equal(res.openPrefixes, 0)
+  assert.equal(res.openSuffixes, 0)
+  assert.deepEqual(res.unmatched, [])
+  const chaos = res.suffixes.find((g) => g.family === 'ChaosResistance')!
+  assert.ok(chaos.keywords?.some((k) => k.text === 'Chaos Resistance'))
+})
+
+test('Rings essence pools: essence mods carry the essence card as nameRef', () => {
+  const item = fixture('magic-prismatic-ring.txt')
+  const tags = baseTagsOf(item)
+  const perfect = possibleModsFromPool(data.loadPageMods('Rings'), item, 'perfect_essence', tags)
+  const groups = [...perfect.prefixes, ...perfect.suffixes]
+  assert.ok(groups.length > 0)
+  const abyss = groups.find((g) => g.tiers.some((t) => t.text === 'Mark of the Abyssal Lord'))!
+  assert.ok(abyss, 'no Mark of the Abyssal Lord group')
+  assert.equal(abyss.nameRef?.text, 'Essence of the Abyss')
+  assert.deepEqual(abyss.keywords?.map((k) => k.text), ['Mark of the Abyssal Lord'])
+  const essence = possibleModsFromPool(data.loadPageMods('Rings'), item, 'essence', tags)
+  for (const g of [...essence.prefixes, ...essence.suffixes]) {
+    assert.ok(g.nameRef, `${g.family} has no nameRef`)
+    assert.ok(g.tiers.every((t) => t.nameRef && t.name.includes(t.nameRef.text)), g.family)
+  }
+})

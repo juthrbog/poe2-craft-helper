@@ -9,13 +9,14 @@
 // - mods: "spawnTags" and "craftTags"
 // - spawn weights after the "default" entry (every base has the "default" tag, so the
 //   lookup never reads past it)
-// meta.json is copied as it is. buildBundle() gives the same data as one object, for
-// scripts/publish-data.ts.
+// meta.json and keywords.json (the hover cards, if the file is there) are copied as they are.
+// buildBundle() gives the same data as one object, for scripts/publish-data.ts.
+// The mods keep "keywords" and "nameRef": the app shows hover cards for them.
 
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import type { BaseIndex, DataBundle, DataMeta, ModEntry, PageInfo, PageMods } from '../src/types.ts'
+import type { BaseIndex, DataBundle, DataMeta, KeywordIndex, ModEntry, PageInfo, PageMods } from '../src/types.ts'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 export const SRC_DIR = path.join(ROOT, 'data')
@@ -37,6 +38,8 @@ export function slimMod(m: ModEntry): ModEntry {
     const cut = m.spawnWeights.findIndex(([tag]) => tag === 'default')
     out.spawnWeights = cut === -1 ? m.spawnWeights : m.spawnWeights.slice(0, cut + 1)
   }
+  if (m.keywords && m.keywords.length > 0) out.keywords = m.keywords
+  if (m.nameRef) out.nameRef = m.nameRef
   // spawnTags and craftTags are left out on purpose. lookup.ts does not read them.
   return out as unknown as ModEntry
 }
@@ -63,6 +66,13 @@ function readMeta(srcDir: string): DataMeta {
   return meta
 }
 
+/** data/keywords.json, or null when it is not there (data from before 0.3.0). */
+export function readKeywords(srcDir: string): KeywordIndex | null {
+  const file = path.join(srcDir, 'keywords.json')
+  if (!fs.existsSync(file)) return null
+  return JSON.parse(fs.readFileSync(file, 'utf8')) as KeywordIndex
+}
+
 function modFiles(srcDir: string): string[] {
   return fs.readdirSync(path.join(srcDir, 'mods')).filter((f) => f.endsWith('.json')).sort()
 }
@@ -82,6 +92,13 @@ export function buildAppData(srcDir: string = SRC_DIR, outDir: string = OUT_DIR)
   bytes += writeJson(path.join(outDir, 'bases.json'), bases)
   bytes += writeJson(path.join(outDir, 'meta.json'), meta)
   files += 3
+  const keywords = readKeywords(srcDir)
+  if (keywords) {
+    bytes += writeJson(path.join(outDir, 'keywords.json'), keywords)
+    files++
+  } else {
+    console.warn('data/keywords.json is missing. The app shows no keyword cards. Run "npm run build-data".')
+  }
   for (const f of modFiles(srcDir)) {
     const page = readJson<PageMods>(path.join(srcDir, 'mods', f))
     bytes += writeJson(path.join(outDir, 'mods', f), slimPageMods(page))
@@ -90,7 +107,10 @@ export function buildAppData(srcDir: string = SRC_DIR, outDir: string = OUT_DIR)
   return { files, bytes }
 }
 
-/** All data in one object: { meta, pages, bases, mods: { <Page>: PageMods } }, in the slim shapes. */
+/**
+ * All data in one object: { meta, pages, bases, mods: { <Page>: PageMods }, keywords? }, in the slim shapes.
+ * keywords is optional, so app 0.2.0 still reads the bundle (it ignores keys it does not know).
+ */
 export function buildBundle(srcDir: string = SRC_DIR): DataBundle {
   const meta = readMeta(srcDir)
   const pages = readJson<PageInfo[]>(path.join(srcDir, 'pages.json'))
@@ -100,7 +120,8 @@ export function buildBundle(srcDir: string = SRC_DIR): DataBundle {
     const page = slimPageMods(readJson<PageMods>(path.join(srcDir, 'mods', f)))
     mods[f.slice(0, -'.json'.length)] = page
   }
-  return { meta, pages, bases, mods }
+  const keywords = readKeywords(srcDir)
+  return keywords ? { meta, pages, bases, mods, keywords } : { meta, pages, bases, mods }
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === fs.realpathSync(process.argv[1])) {

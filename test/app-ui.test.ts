@@ -5,7 +5,8 @@ import { fileURLToPath } from 'node:url'
 import { loadData } from '../src/data.ts'
 import { buildView } from '../app/view.ts'
 import type { AppData, PanelView } from '../app/view.ts'
-import { esc, FOOTER_NOTE, onItemText, renderError, renderLoading, renderPanel, tierClass } from '../app/ui.ts'
+import { decorateLine, esc, FOOTER_NOTE, isExpandable, onItemText, renderError, renderLoading, renderPanel, tierClass } from '../app/ui.ts'
+import type { KeywordIndex } from '../src/types.ts'
 import type { FamilyView } from '../app/view.ts'
 
 const fixture = (name: string) => readFileSync(fileURLToPath(new URL(`./fixtures/${name}`, import.meta.url)), 'utf8')
@@ -151,4 +152,122 @@ test('footer shows the data line, escaped', () => {
   assert.match(html, /<div class="data-line">Data: 2026-12-13 · poe2db 1\.0\.0 · bundled<\/div>/)
   assert.ok(!renderPanel(view).includes('data-line'))
   assert.match(renderError('x', 'Oops', '<b>'), /<div class="data-line">&lt;b&gt;<\/div>/)
+})
+
+const RING = fixture('magic-prismatic-ring.txt')
+
+test('decorateLine wraps the first place of each keyword that has a card', () => {
+  const index: KeywordIndex = { a: { title: 'A', text: 'a' }, b: { title: 'B', text: 'b' } }
+  assert.equal(decorateLine('Mark of the Abyssal Lord', [{ text: 'Mark of the Abyssal Lord', id: 'a' }], index), '<span class="kw" data-kw="a">Mark of the Abyssal Lord</span>')
+  assert.equal(
+    decorateLine('+5% to all Resistances and Resistances', [{ text: 'Resistances', id: 'a' }], index),
+    '+5% to all <span class="kw" data-kw="a">Resistances</span> and Resistances',
+  )
+  // No card, no refs or no index: plain escaped text.
+  assert.equal(decorateLine('Gain <Onslaught>', [{ text: 'Onslaught', id: 'missing' }], index), 'Gain &lt;Onslaught&gt;')
+  assert.equal(decorateLine('a & b', undefined, index), 'a &amp; b')
+  assert.equal(decorateLine('a & b', [{ text: 'a', id: 'a' }]), 'a &amp; b')
+  // Two keywords, in text order, even when the refs are in another order.
+  assert.equal(
+    decorateLine('Blind and Maim', [{ text: 'Maim', id: 'b' }, { text: 'Blind', id: 'a' }], index),
+    '<span class="kw" data-kw="a">Blind</span> and <span class="kw" data-kw="b">Maim</span>',
+  )
+  // A keyword inside an earlier one is found at its next place, or not at all.
+  assert.equal(
+    decorateLine('Fire Damage, Damage', [{ text: 'Fire Damage', id: 'a' }, { text: 'Damage', id: 'b' }], index),
+    '<span class="kw" data-kw="a">Fire Damage</span>, <span class="kw" data-kw="b">Damage</span>',
+  )
+  assert.equal(decorateLine('Fire Damage', [{ text: 'Fire Damage', id: 'a' }, { text: 'Fire', id: 'b' }], index), '<span class="kw" data-kw="a">Fire Damage</span>')
+})
+
+test('decorateLine: a longer keyword wins over a shorter one of another line (Diamond "Lightless")', () => {
+  const mod = d.loadPageMods('Diamond').mods.find((m) => m.name === 'Lightless' && m.text.includes('Fire Resistance'))
+  assert.ok(mod, 'the Lightless fire mod is in the Diamond data')
+  assert.deepEqual(mod.keywords?.map((k) => k.text), ['Fire', 'Penetrates', 'Fire Resistance'])
+  const [fire, pen, res] = mod.keywords!
+  const index: KeywordIndex = { [fire.id]: { title: 'Fire', text: 'f' }, [pen.id]: { title: 'P', text: 'p' }, [res.id]: { title: 'Resistances', text: 'r' } }
+  const [line1, line2] = mod.text.split('\n')
+  assert.equal(decorateLine(line1, mod.keywords, index), `(4-8)% increased <span class="kw" data-kw="${fire.id}">Fire</span> Damage`)
+  assert.equal(
+    decorateLine(line2, mod.keywords, index),
+    `Damage <span class="kw" data-kw="${pen.id}">Penetrates</span> (4-7)% <span class="kw" data-kw="${res.id}">Fire Resistance</span>`,
+  )
+})
+
+test('decorateLine escapes the keyword text and the id', () => {
+  const index: KeywordIndex = { 'x"><b>': { title: 't', text: 't' }, amp: { title: 't', text: 't' } }
+  const html = decorateLine('Use <Rage & Fury> now', [{ text: '<Rage & Fury>', id: 'x"><b>' }], index)
+  assert.equal(html, 'Use <span class="kw" data-kw="x&quot;&gt;&lt;b&gt;">&lt;Rage &amp; Fury&gt;</span> now')
+  // The search runs on the plain text: "amp" in "&amp;" is not a match.
+  assert.equal(decorateLine('a & b', [{ text: 'amp', id: 'amp' }], index), 'a &amp; b')
+  // Regex characters in the keyword are plain text.
+  assert.equal(decorateLine('x (1-2) y', [{ text: '(1-2)', id: 'amp' }], index), 'x <span class="kw" data-kw="amp">(1-2)</span> y')
+})
+
+test('renderPanel: rows with one tier do not expand; rows with more tiers do', () => {
+  const pe = buildView(RING, data, 'perfect_essence')
+  assert.equal(pe.kind, 'result')
+  if (pe.kind !== 'result') return
+  const html = renderPanel(pe)
+  assert.doesNotMatch(html, /<div class="tiers"/, 'perfect essences have one tier each: no tier list')
+  assert.doesNotMatch(html, /role="button"/)
+  assert.match(html, /<div class="row single"><span class="badge t1">T1<\/span><span class="tname" title="Essence of the Abyss">/)
+  for (const f of [...pe.prefixes, ...pe.suffixes]) assert.equal(isExpandable(f), false)
+
+  const e = buildView(RING, data, 'essence')
+  assert.equal(e.kind, 'result')
+  if (e.kind !== 'result') return
+  const eh = renderPanel(e)
+  const fams = [...e.prefixes, ...e.suffixes]
+  const many = fams.filter(isExpandable).length
+  assert.ok(many > 0)
+  assert.equal((eh.match(/<div class="tiers" hidden>/g) ?? []).length, many)
+  assert.equal((eh.match(/<div class="row single">/g) ?? []).length, fams.length - many)
+  // No native title on the row: it would show over the keyword cards. The hint is on the badge.
+  assert.doesNotMatch(eh, /<div class="row"[^>]*title=/)
+  assert.match(eh, /<div class="row" role="button" tabindex="-1"><span class="badge [a-z0-9]+" title="Click the row for all tiers">/)
+})
+
+test('renderPanel: keyword and essence name hover marks', () => {
+  const index: KeywordIndex = {
+    mark: { title: 'Mark of the Abyssal Lord', text: 'Desecrating an item with the Mark of the Abyssal Lord modifier always removes that modifier.' },
+    ess: { title: 'Essence of the Abyss', text: 'Upgrades a Magic item to a Rare item.' },
+  }
+  const tier = { tier: 1, name: 'Essence of the Abyss', level: 1, text: 'Mark of the Abyssal Lord', weight: null, onItem: false, aboveIlvl: false }
+  const view: PanelView = {
+    kind: 'result',
+    header: { baseType: 'Prismatic Ring', name: null, itemClass: 'Rings', rarity: 'Magic', itemLevel: 55, page: 'Rings', prefixes: null, suffixes: null, slotsEstimated: false },
+    pool: 'perfect_essence',
+    pools: [],
+    notes: [],
+    prefixes: [
+      {
+        id: 'prefix-0',
+        family: 'EssenceAbyss',
+        type: 'prefix',
+        best: { ...tier, keywords: [{ text: 'Mark of the Abyssal Lord', id: 'mark' }], nameRef: { text: 'Essence of the Abyss', id: 'ess' } },
+        tiers: [tier],
+        onItem: null,
+      },
+      {
+        id: 'prefix-1',
+        family: 'X',
+        type: 'prefix',
+        best: { ...tier, name: 'Other', text: 'Gain Onslaught', keywords: [{ text: 'Onslaught', id: 'no-card' }], nameRef: { text: 'Other', id: 'no-card' } },
+        tiers: [tier],
+        onItem: null,
+      },
+    ],
+    suffixes: [],
+    unmatched: [],
+    unmatchedNote: null,
+  }
+  const html = renderPanel(view, undefined, index)
+  assert.match(html, /<span class="stat"><span class="kw" data-kw="mark">Mark of the Abyssal Lord<\/span><\/span>/)
+  assert.match(html, /<span class="tname kw-name" data-kw="ess">Essence of the Abyss<\/span>/)
+  // No card in the index: not marked.
+  assert.match(html, /<span class="stat">Gain Onslaught<\/span>/)
+  assert.match(html, /<span class="tname" title="Other">Other<\/span>/)
+  // Without an index nothing is marked.
+  assert.doesNotMatch(renderPanel(view), /class="kw|kw-name/)
 })

@@ -1,0 +1,15 @@
+Item Class: Rings
+Rarity: Magic
+Virile Prismatic Ring of Banishment
+--------
+Requires: Level 43
+--------
+Item Level: 55
+--------
+{ Implicit Modifier — Elemental, Fire, Cold, Lightning, Resistance }
++9(7-10)% to all Elemental Resistances
+--------
+{ Prefix Modifier "Virile" (Tier: 1) — Life }
++131(120-139) to maximum Life
+{ Suffix Modifier "of Banishment" (Tier: 5) — Chaos, Resistance }
++10(8-11)% to Chaos Resistance

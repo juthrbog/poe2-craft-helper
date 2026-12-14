@@ -12,7 +12,11 @@
 //! "get_downloaded_bundle" returns the downloaded bundle JSON text or null (then the page
 //! uses its bundled files). After the data in use changes, the "data-updated" event
 //! (payload: the same status object) goes to the panel so the page reloads its data.
+//!
+//! App updates (see `appupdate`) are driven from Rust and the tray only; the page has no
+//! updater permission.
 
+mod appupdate;
 mod clipboard;
 mod dataupdate;
 mod game;
@@ -38,7 +42,8 @@ use panel::AppState;
 /// Env var for automated tests: path of an item text file to show after start.
 pub const DEBUG_ITEM_FILE_ENV: &str = "POE2CH_DEBUG_ITEM_FILE";
 /// Env var for automated tests: tray data actions to run after start, without clicking the
-/// tray. Example: `check-data@5,use-bundled-data@15` (menu id @ seconds after start).
+/// tray. Example: `check-data@5,use-bundled-data@15,check-app@20,install-app@60`
+/// (action id @ seconds after start).
 pub const DEBUG_TRAY_ENV: &str = "POE2CH_DEBUG_TRAY";
 /// Fallback for the debug hook: if the page never calls "ui_ready",
 /// send the debug item this long after the page finished loading.
@@ -106,6 +111,20 @@ async fn get_downloaded_bundle(app: AppHandle) -> Option<String> {
     bundle
 }
 
+/// While the app runs, looks every hour if an automatic check (data or app) is due. So an app
+/// that stays open for days still gets updates, and a failed check is tried again.
+fn start_poll<R: tauri::Runtime>(app: &AppHandle<R>) {
+    if !dataupdate::auto_enabled(app) && !appupdate::auto_enabled(app) {
+        return;
+    }
+    let app = app.clone();
+    std::thread::spawn(move || loop {
+        std::thread::sleep(dataupdate::AUTO_CHECK_POLL);
+        dataupdate::auto_check_if_due(&app, false);
+        appupdate::auto_check_if_due(&app, false);
+    });
+}
+
 pub fn run() {
     let debug_file = std::env::var(DEBUG_ITEM_FILE_ENV)
         .ok()
@@ -118,6 +137,8 @@ pub fn run() {
             log::info!("second instance started; keeping this one");
         }))
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        // Config in tauri.conf.json (plugins.updater). Used only from appupdate.rs.
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(DebugItem {
             path: debug_file.clone(),
             sent: Arc::new(AtomicBool::new(false)),
@@ -173,6 +194,10 @@ pub fn run() {
                 loaded.settings.auto_update_data,
                 dataupdate::bundled_meta(&handle),
             ));
+            app.manage(appupdate::AppUpdater::new(
+                &config_dir,
+                loaded.settings.check_app_updates,
+            ));
 
             app.manage(AppState::new(
                 loaded.settings.hotkey.clone(),
@@ -204,8 +229,10 @@ pub fn run() {
                     });
                 }
             }
-            // Runs on its own thread; never blocks start-up or the hotkey.
+            // The checks run on their own threads; they never block start-up or the hotkey.
             dataupdate::start_auto_check(&handle);
+            appupdate::start_auto_check(&handle);
+            start_poll(&handle);
             Ok(())
         })
         .run(tauri::generate_context!())

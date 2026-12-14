@@ -1,6 +1,6 @@
 {
   "name": "poe2-craft-helper-poc",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "private": true,
   "license": "MIT",
   "description": "Proof of concept: show the prefixes and suffixes a Path of Exile 2 item can roll, from copied item text.",
@@ -14,6 +14,7 @@
     "mods": "node src/cli.ts",
     "app-data": "node scripts/build-app-data.ts",
     "publish-data": "node scripts/publish-data.ts",
+    "publish-app": "node scripts/publish-app.ts",
     "dev": "npm run app-data && tauri dev",
     "build-app": "npm run app-data && tauri build",
     "vite-dev": "vite",

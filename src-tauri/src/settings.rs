@@ -1,6 +1,6 @@
 //! User settings stored as `settings.json` in the app config directory.
 //!
-//! File format: `{ "hotkey": "Alt+D", "autoUpdateData": true }`.
+//! File format: `{ "hotkey": "Alt+D", "autoUpdateData": true, "checkAppUpdates": true }`.
 //! An optional `"dataManifestUrl"` changes where data updates come from (for tests).
 //! If the file is missing, we create it with the defaults. If a value is not valid,
 //! we use the default and log it. Missing keys use the defaults.
@@ -25,6 +25,9 @@ pub struct Settings {
     /// Check for newer mod data once a day at start, and use it.
     #[serde(rename = "autoUpdateData", default = "default_true")]
     pub auto_update_data: bool,
+    /// Check for a new app version once a day. The app never installs it without a click.
+    #[serde(rename = "checkAppUpdates", default = "default_true")]
+    pub check_app_updates: bool,
     /// Where the data manifest is (https, or http to 127.0.0.1/localhost for tests).
     #[serde(
         rename = "dataManifestUrl",
@@ -52,13 +55,14 @@ fn is_default_manifest_url(url: &str) -> bool {
 
 /// Keys that we add to an old settings file when they are missing (with their defaults).
 /// `dataManifestUrl` is not here on purpose: see the module comment.
-const WRITTEN_KEYS: [&str; 2] = ["hotkey", "autoUpdateData"];
+const WRITTEN_KEYS: [&str; 3] = ["hotkey", "autoUpdateData", "checkAppUpdates"];
 
 impl Default for Settings {
     fn default() -> Self {
         Settings {
             hotkey: default_hotkey(),
             auto_update_data: true,
+            check_app_updates: true,
             data_manifest_url: default_manifest_url(),
         }
     }
@@ -285,6 +289,7 @@ mod tests {
     fn data_update_defaults() {
         let l = parse_settings(r#"{ "hotkey": "Alt+D" }"#);
         assert!(l.settings.auto_update_data);
+        assert!(l.settings.check_app_updates);
         assert_eq!(
             l.settings.data_manifest_url,
             dataupdate::DEFAULT_MANIFEST_URL
@@ -306,6 +311,22 @@ mod tests {
     }
 
     #[test]
+    fn app_update_check_can_be_turned_off() {
+        let l = parse_settings(r#"{ "checkAppUpdates": false }"#);
+        assert!(!l.settings.check_app_updates);
+        assert!(l.settings.auto_update_data);
+        assert!(l.warnings.is_empty());
+        // A file from 0.3.0 gets the new key added, and an existing false is kept.
+        let old = r#"{ "hotkey": "Alt+D", "autoUpdateData": false }"#;
+        let new_text = add_missing_keys(old, &parse_settings(old).settings).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&new_text).unwrap();
+        assert_eq!(v["checkAppUpdates"], true);
+        assert_eq!(v["autoUpdateData"], false);
+        let off = r#"{ "hotkey": "Alt+D", "autoUpdateData": true, "checkAppUpdates": false }"#;
+        assert_eq!(add_missing_keys(off, &parse_settings(off).settings), None);
+    }
+
+    #[test]
     fn plain_http_manifest_url_falls_back() {
         let l = parse_settings(r#"{ "dataManifestUrl": "http://example.com/manifest.json" }"#);
         assert_eq!(
@@ -319,6 +340,7 @@ mod tests {
     fn written_keys_use_camel_case() {
         let v = serde_json::to_value(Settings::default()).unwrap();
         assert_eq!(v["autoUpdateData"], true);
+        assert_eq!(v["checkAppUpdates"], true);
         // The default address is not written, so a new app version can change it.
         assert!(v.get("dataManifestUrl").is_none(), "{v}");
         let custom = Settings {
@@ -339,6 +361,7 @@ mod tests {
         assert_eq!(v["hotkey"], "Alt+Q");
         assert_eq!(v["myNote"], 5);
         assert_eq!(v["autoUpdateData"], true);
+        assert_eq!(v["checkAppUpdates"], true);
         assert_eq!(v["dataManifestUrl"], "http://localhost:1/m.json");
         // Nothing missing: the file is not touched.
         assert_eq!(add_missing_keys(&new_text, &l.settings), None);
@@ -356,7 +379,9 @@ mod tests {
         assert_eq!(l.settings.hotkey, "Alt+Q");
         let text = std::fs::read_to_string(settings_path(&dir)).unwrap();
         assert!(
-            text.contains("autoUpdateData") && text.contains("Alt+Q"),
+            text.contains("autoUpdateData")
+                && text.contains("checkAppUpdates")
+                && text.contains("Alt+Q"),
             "{text}"
         );
         assert!(!text.contains("dataManifestUrl"), "{text}");

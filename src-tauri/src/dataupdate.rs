@@ -154,6 +154,18 @@ fn is_date(s: &str) -> bool {
             .all(|(i, c)| i == 4 || i == 7 || c.is_ascii_digit())
 }
 
+/// True if the manifest asks for a newer app than `app_version` (both versions valid).
+/// Then the user must install the app update before they can get this data.
+pub fn needs_newer_app(m: &Manifest, app_version: &str) -> bool {
+    match (
+        parse_version(&m.min_app_version),
+        parse_version(app_version),
+    ) {
+        (Some(min), Some(app)) => compare_versions(&min, &app) == std::cmp::Ordering::Greater,
+        _ => false,
+    }
+}
+
 /// Checks a manifest before we download anything. Err says why it cannot be used.
 pub fn validate_manifest(m: &Manifest, app_version: &str) -> Result<(), String> {
     if m.format_version != FORMAT_VERSION {
@@ -355,7 +367,7 @@ pub fn iso_utc(secs: u64) -> String {
     )
 }
 
-fn now_secs() -> u64 {
+pub(crate) fn now_secs() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())
@@ -388,6 +400,8 @@ pub enum Line {
     UpToDate(Option<String>),
     Updated(String),
     Failed,
+    /// The release has data for a newer app version only.
+    NeedsNewerApp,
 }
 
 pub fn status_line(line: &Line) -> String {
@@ -399,6 +413,9 @@ pub fn status_line(line: &Line) -> String {
         Line::UpToDate(Some(d)) => format!("Data: {d} (up to date)"),
         Line::Updated(d) => format!("Data updated to {d}"),
         Line::Failed => "Update check failed \u{2014} see log".to_string(),
+        Line::NeedsNewerApp => {
+            "New data needs a newer app \u{2014} install the app update".to_string()
+        }
     }
 }
 
@@ -466,6 +483,8 @@ pub struct CheckError {
     pub message: String,
     /// True if the release has newer data that we could not get.
     pub update_available: bool,
+    /// True if the release data needs a newer app version (manifest minAppVersion).
+    pub needs_newer_app: bool,
 }
 
 impl CheckError {
@@ -473,6 +492,7 @@ impl CheckError {
         CheckError {
             message,
             update_available,
+            needs_newer_app: false,
         }
     }
 }
@@ -554,7 +574,17 @@ pub fn check_and_download(
         manifest.size,
         manifest.min_app_version
     );
-    validate_manifest(&manifest, app_version).map_err(|e| CheckError::new(e, false))?;
+    if needs_newer_app(&manifest, app_version) {
+        log::warn!(
+            "data: the release data needs app version {} or later (this is {app_version}); \
+             install the app update to get it",
+            manifest.min_app_version
+        );
+    }
+    validate_manifest(&manifest, app_version).map_err(|e| CheckError {
+        needs_newer_app: needs_newer_app(&manifest, app_version),
+        ..CheckError::new(e, false)
+    })?;
 
     let key = DataKey::from_manifest(&manifest);
     if !is_newer(&key, in_use) {
@@ -625,7 +655,7 @@ pub struct DataUpdater {
 }
 
 /// Sets `busy` back to false when the check thread ends, also after a panic.
-struct BusyGuard<'a>(&'a AtomicBool);
+pub(crate) struct BusyGuard<'a>(pub(crate) &'a AtomicBool);
 
 impl Drop for BusyGuard<'_> {
     fn drop(&mut self) {
@@ -766,24 +796,29 @@ pub fn bundled_meta<R: Runtime>(app: &AppHandle<R>) -> Option<Value> {
     None
 }
 
+/// True if the automatic data check is turned on (`autoUpdateData`).
+pub fn auto_enabled<R: Runtime>(app: &AppHandle<R>) -> bool {
+    app.state::<DataUpdater>().auto
+}
+
 /// Starts the silent automatic check if it is turned on. It runs now if the last successful
-/// check was over 24 h ago. While the app runs, a background thread looks again every hour,
-/// so an app that stays open for days still gets new data, and a failed check is tried again.
+/// check was over 24 h ago. While the app runs, the hourly poll in `lib.rs` calls
+/// `auto_check_if_due` again, so an app that stays open for days still gets new data, and a
+/// failed check is tried again.
 pub fn start_auto_check<R: Runtime>(app: &AppHandle<R>) {
-    if !app.state::<DataUpdater>().auto {
+    if !auto_enabled(app) {
         log::info!("data: automatic check is off (autoUpdateData = false)");
         return;
     }
     auto_check_if_due(app, true);
-    let app = app.clone();
-    std::thread::spawn(move || loop {
-        std::thread::sleep(AUTO_CHECK_POLL);
-        auto_check_if_due(&app, false);
-    });
 }
 
-fn auto_check_if_due<R: Runtime>(app: &AppHandle<R>, log_skip: bool) {
+/// Runs the automatic check if it is turned on and due. Does nothing otherwise.
+pub fn auto_check_if_due<R: Runtime>(app: &AppHandle<R>, log_skip: bool) {
     let upd = app.state::<DataUpdater>();
+    if !upd.auto {
+        return;
+    }
     let last = upd.last_check_unix.lock().ok().and_then(|l| *l);
     if auto_check_due(last, now_secs()) {
         run_check(app, false);
@@ -847,16 +882,25 @@ pub fn run_check<R: Runtime>(app: &AppHandle<R>, manual: bool) {
                 if let Ok(mut s) = upd.status.lock() {
                     s.update_available = e.update_available;
                 }
-                Line::Failed
+                if e.needs_newer_app {
+                    Line::NeedsNewerApp
+                } else {
+                    Line::Failed
+                }
             }
         };
-        // The automatic check only changes the line when the data changed, or when the
-        // user clicked "Check for data updates" while it ran.
+        // The automatic check only changes the line when the data changed, when the data
+        // needs a newer app, or when the user clicked "Check for data updates" while it ran.
         let pending = upd.manual_pending.swap(false, Ordering::SeqCst);
-        if manual || pending || matches!(line, Line::Updated(_)) {
+        if manual || pending || matches!(line, Line::Updated(_) | Line::NeedsNewerApp) {
             tray::set_data_line(&app, &status_line(&line));
         }
         drop(busy);
+        // A click can come after the swap above and before busy is free. That click set the
+        // line to "Checking…" and waits for this result, so show the result now.
+        if upd.manual_pending.swap(false, Ordering::SeqCst) {
+            tray::set_data_line(&app, &status_line(&line));
+        }
     });
 }
 
@@ -1001,10 +1045,15 @@ mod tests {
         assert!(validate_manifest(&m, "0.2.0")
             .unwrap_err()
             .contains("0.3.0"));
+        assert!(needs_newer_app(&m, "0.2.0"));
+        assert!(!needs_newer_app(&m, "0.3.0"));
+        assert!(!needs_newer_app(&m, "0.4.0"));
+        assert!(!needs_newer_app(&good, "0.2.0"));
 
         let mut m = good.clone();
         m.min_app_version = "soon".into();
         assert!(validate_manifest(&m, "0.2.0").is_err());
+        assert!(!needs_newer_app(&m, "0.2.0"));
 
         let mut m = good.clone();
         m.size = MAX_DOWNLOAD + 1;
@@ -1199,6 +1248,10 @@ mod tests {
             status_line(&Line::Failed),
             "Update check failed \u{2014} see log"
         );
+        assert_eq!(
+            status_line(&Line::NeedsNewerApp),
+            "New data needs a newer app \u{2014} install the app update"
+        );
     }
 
     #[test]
@@ -1287,6 +1340,7 @@ mod tests {
         // Too-old app: rejected before the download, nothing marked available.
         let err = check_and_download(&url, &store, Some(&old), "0.1.0").unwrap_err();
         assert!(!err.update_available);
+        assert!(err.needs_newer_app, "{err:?}");
 
         store.clear().unwrap();
         assert!(store.downloaded_meta().is_none());

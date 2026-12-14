@@ -4,6 +4,10 @@ app-dist/
 src-tauri/target/
 src-tauri/gen/
 dist-data/
+dist-app/
+
+# Never commit an updater signing key.
+*.key
 
 # Generated mod data (run: npm run build-data). Keep only the data license.
 data/*

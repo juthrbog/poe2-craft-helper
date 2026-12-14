@@ -8,6 +8,8 @@ The project has two parts. The command line tool shows that the data and the ite
 
 Download the installer from the [GitHub Releases page](https://github.com/juthrbog/poe2-craft-helper/releases). Its name ends with `-setup.exe`. Run it. The app needs Windows 10 or 11.
 
+From version 0.4.0, the app can update itself. See [App updates](#app-updates). If you have version 0.3.0 or older, install 0.4.0 by hand one time. Download the installer and run it. Your settings stay.
+
 ## Requirements
 
 You need Node.js 24 or later. Node runs the TypeScript files directly. The command line tool has no npm dependencies. The overlay app needs the npm packages and more tools. See [Overlay app](#overlay-app).
@@ -131,18 +133,37 @@ If an automatic check runs when you click, the line shows "Checking for data upd
 
 If downloaded data causes problems, click "Use bundled data" in the tray menu. The app deletes the downloaded data and uses the data that came with the installer again. The next check can download new data again. To stop that, set `autoUpdateData` to `false`.
 
+### App updates
+
+From version 0.4.0, the app checks GitHub for a new version of the app. It checks at most one time each 24 hours: when it starts, and while it runs. The app does not download or install anything without a click.
+
+If a new version is available, the tray menu shows the item "Install update 0.5.0 (restarts app)". The tooltip of the tray icon also shows "App update 0.5.0 available". When you click the item, these things occur:
+
+1. The app closes the panel and downloads the update. The tray item shows "Downloading update 0.5.0…".
+2. The app closes, and the installer starts. A small progress window shows. You do not have to click in it.
+3. The installer starts the new version of the app.
+
+Your settings and your downloaded data stay. They are in the app data folder, and the installer does not change that folder. The app checks the signature of the update before it installs it. The signature shows that the maintainer made the file. If the update fails, the tray item shows "App update failed — see log". The file `poe2ch.log` in the configuration folder of the app tells why.
+
+To check now, click "Check for app updates" in the tray menu. While the check runs, the item shows "Checking for app updates…". If you have the newest version, the item shows "App is up to date (0.4.0)". If the check fails, the item shows "App update check failed — see log".
+
+Sometimes new mod data needs a newer app. Then the data line in the tray menu shows "New data needs a newer app — install the app update". Install the app update, and the app can get the new data.
+
+To stop the automatic check, set `checkAppUpdates` to `false` in `settings.json`. "Check for app updates" in the tray menu works in both cases.
+
 ### Change the settings
 
-The hotkey is in the file `settings.json` in the configuration folder of the app. The app makes the file the first time it starts. If the file has no `autoUpdateData` key, the app adds it and keeps your other keys. The tray menu item "Open settings file" opens it. The file looks like this:
+The hotkey is in the file `settings.json` in the configuration folder of the app. The app makes the file the first time it starts. If the file has no `autoUpdateData` key or no `checkAppUpdates` key, the app adds it and keeps your other keys. The tray menu item "Open settings file" opens it. The file looks like this:
 
 ```
-{ "hotkey": "Alt+D", "autoUpdateData": true }
+{ "hotkey": "Alt+D", "autoUpdateData": true, "checkAppUpdates": true }
 ```
 
 The file can have these keys:
 
 - `hotkey`: the key combination that shows the panel. The default is `"Alt+D"`.
 - `autoUpdateData`: `true` lets the app check for new data automatically (see [Data updates](#data-updates)). `false` stops the automatic check. "Check for data updates" in the tray menu works in both cases. The default is `true`.
+- `checkAppUpdates`: `true` lets the app check for a new app version automatically (see [App updates](#app-updates)). `false` stops the automatic check. The app never installs an update without a click. The default is `true`.
 - `dataManifestUrl`: the address of `manifest.json`. This key is not in the file at first. Add it only for tests. Without it, the app uses `https://github.com/juthrbog/poe2-craft-helper/releases/download/data/manifest.json`. The address must start with `https://`. For a test server on your own computer, `http://127.0.0.1` and `http://localhost` also work. With `http`, the app does not follow redirects.
 
 After you change the file, quit the app from the tray menu and start it again.
@@ -173,7 +194,7 @@ Grinding Gear Games allows tools that do one action for one key press. The app f
 Two environment variables help you test the app without the keyboard or the tray:
 
 - `POE2CH_DEBUG_ITEM_FILE`: the path of a text file with item text. The app shows this item a few seconds after it starts.
-- `POE2CH_DEBUG_TRAY`: tray menu actions to run after start. Write each action as `id@seconds`, separated by commas. Only the data actions are allowed. Example: `check-data@5,use-bundled-data@15`.
+- `POE2CH_DEBUG_TRAY`: tray menu actions to run after start. Write each action as `id@seconds`, separated by commas. Only the update actions are allowed: `check-data`, `use-bundled-data`, `check-app` and `install-app`. Example: `check-data@5,use-bundled-data@15`. Do not use `install-app` with your installed app. It installs an update and restarts the app.
 
 To test data updates on your computer:
 
@@ -197,6 +218,52 @@ The `publish-data` script writes `dist-data/poe2-data.json.gz` and `dist-data/ma
 With `--upload`, the script puts the two files on the `data` release of `juthrbog/poe2-craft-helper`. It replaces the old files. It uploads the data file first and `manifest.json` last. It also writes the release notes again with the new date. If the release does not exist, the script makes it. The `data` release is never marked as "Latest", so the "Latest" release is always an installer. You need the GitHub CLI (`gh`), logged in with write access to the repository. Without `--upload`, the script only writes the files.
 
 The apps of all users get the new data within about 24 hours, at their next start, or when they click "Check for data updates". You do not have to make a new installer. Make a new installer only when the app code changes. Run `npm run build-app` for it. It also puts the newest data in the installer.
+
+### Publish an app update
+
+App updates use a signing key. A signing key is a private file that proves that the maintainer made the update. The app contains the public part of the key. It installs only an update with a signature from the private key.
+
+Make the key one time:
+
+```
+npx tauri signer generate -w "$HOME/.tauri/poe2-craft-helper.key"
+```
+
+The command asks for a password. It writes the private key to `~/.tauri/poe2-craft-helper.key` and the public key to `~/.tauri/poe2-craft-helper.key.pub`. Put the text of the `.key.pub` file in `plugins.updater.pubkey` in `src-tauri/tauri.conf.json`.
+
+Do not put the private key in the repository. Do not lose the private key or its password. Keep a backup copy of the key file and of the password in a safe place, for example a password manager. If you lose either one, you cannot sign updates. Then all users must install the next version by hand.
+
+To publish a new app version:
+
+1. Change the version to the same number in `package.json`, `src-tauri/Cargo.toml` and `src-tauri/tauri.conf.json`.
+2. If the data must be new, run `npm run build-data -- --refresh`.
+3. Run `npm test`. All tests must pass.
+4. Commit the changes and push them to `main`.
+5. Write the release notes in a file outside the repository, for example `../notes-0.5.0.md`.
+6. Run `npm run publish-app -- --upload --notes-file ../notes-0.5.0.md`.
+
+The `publish-app` script does these steps:
+
+1. It makes sure that the three versions are the same and that the updater configuration is safe. The public key must be real, the addresses must use `https`, and `requireSignedVersion` must be `true`. The file `src-tauri/tauri.windows.conf.json` must not exist, because tauri build reads it and the script does not check it.
+2. It finds the signing key. It uses `TAURI_SIGNING_PRIVATE_KEY` if you set it. If not, it uses `~/.tauri/poe2-craft-helper.key`.
+3. It builds the app with `src-tauri/tauri.release.conf.json`. That file tells tauri to sign the installer. Tauri asks for the key password. If `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` is set, tauri uses it and does not ask.
+4. It checks the `.sig` signature file with the public key in `tauri.conf.json`, in the same way as the app does. It also checks that the signed version is the app version. If the private key does not match the public key, the script stops. Then no app gets an update that it cannot install.
+5. It writes the installer, its `.sig` signature file and `latest.json` to `dist-app/`. The app reads `latest.json` to find a new version.
+
+With `--upload`, the script also does these steps:
+
+1. It makes sure that the git tree has no changes and that your commit is on `origin/main`. It stops if the release tag (for example `v0.5.0`) already exists. If a draft release from a failed run exists, the script tells you the command that deletes it.
+2. It makes sure that the public key is the same as in the "Latest" release. Installed apps know only that key. If you really changed the key, add `--new-key`. Then all users must install the new version by hand.
+3. After the build, it makes sure again that the git tree has no changes.
+4. It makes a draft release, uploads the installer and the `.sig` file, and uploads `latest.json` last.
+5. It publishes the release and marks it as "Latest".
+6. It makes sure that `releases/latest/download/latest.json` gives the new version, and that the `data` release is not "Latest".
+
+The `data` release of `publish-data` must never be "Latest". The apps read `latest.json` from the "Latest" release. If the `data` release is "Latest", no app finds an update.
+
+For a test, add `--prerelease <tag>`, for example `--prerelease v0.5.0-test.1`. The script marks that release as a prerelease and never as "Latest". The addresses in its `latest.json` point to that tag. Installed apps do not see a prerelease. Add `--replace` to delete an older prerelease with the same tag first.
+
+`npm run build-app` makes an installer without a signature and without the key. Use it for your own tests.
 
 ## Run the tests
 

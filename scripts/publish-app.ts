@@ -410,10 +410,27 @@ export function defaultNotes(version: string): string {
 
 function run(cmd: string, args: string[], opts: { env?: NodeJS.ProcessEnv } = {}): void {
   console.log(`> ${cmd} ${args.join(' ')}`)
-  // npm and npx are .cmd files on Windows, so they need a shell. No argument here has spaces.
-  const r = spawnSync(cmd, args, { stdio: 'inherit', cwd: ROOT, env: opts.env ?? process.env, shell: process.platform === 'win32' })
+  // npm and npx are .cmd files on Windows, so they need a shell. With a shell, pass one command
+  // string (Node warns about args + shell). No argument here has spaces or shell characters.
+  if (args.some((a) => /[\s"&|<>^%]/.test(a))) throw new Error(`Unsafe argument for ${cmd}: ${args.join(' ')}`)
+  const env = withCargoOnPath(opts.env ?? process.env)
+  const r = process.platform === 'win32'
+    ? spawnSync([cmd, ...args].join(' '), { stdio: 'inherit', cwd: ROOT, env, shell: true })
+    : spawnSync(cmd, args, { stdio: 'inherit', cwd: ROOT, env })
   if (r.error) throw new Error(`Could not run ${cmd}: ${r.error.message}`)
   if (r.status !== 0) throw new Error(`${cmd} ${args.slice(0, 2).join(' ')} failed (exit ${r.status})`)
+}
+
+// A terminal opened before Rust was installed has no cargo on PATH. Add ~/.cargo/bin if it exists.
+function withCargoOnPath(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const home = env.USERPROFILE ?? env.HOME
+  if (!home) return env
+  const bin = path.join(home, '.cargo', 'bin')
+  if (!fs.existsSync(bin)) return env
+  const key = Object.keys(env).find((k) => k.toLowerCase() === 'path') ?? 'PATH'
+  const parts = (env[key] ?? '').split(path.delimiter)
+  if (parts.some((p) => p.toLowerCase() === bin.toLowerCase())) return env
+  return { ...env, [key]: [bin, ...parts].join(path.delimiter) }
 }
 
 function capture(cmd: string, args: string[]): { ok: boolean; out: string } {

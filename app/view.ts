@@ -12,6 +12,8 @@ import {
   slotLimits,
   statTemplate,
 } from '../src/lookup.ts'
+import { weaponDps } from '../src/dps.ts'
+import type { WeaponDps } from '../src/dps.ts'
 import type { BaseIndex, FamilyGroup, KeywordRef, ModTier, PageInfo, PageMods, ParsedItem, PossibleModsResult } from '../src/types.ts'
 
 export interface AppData {
@@ -75,6 +77,8 @@ export interface HeaderView {
   suffixes: SlotView | null
   /** True when the slot count comes from plain text without mod headers. */
   slotsEstimated: boolean
+  /** DPS of the weapon itself. null for items that do not attack. */
+  dps: WeaponDps | null
 }
 
 export type PanelView =
@@ -131,6 +135,7 @@ function headerOf(item: ParsedItem, baseName: string | null, page: string | null
     prefixes: res ? slot(res.openPrefixes, limits?.prefixes) : null,
     suffixes: res ? slot(res.openSuffixes, limits?.suffixes) : null,
     slotsEstimated: res !== null && !advanced && item.mods.length > 0 && res.openPrefixes !== null,
+    dps: weaponDps(item.raw),
   }
 }
 

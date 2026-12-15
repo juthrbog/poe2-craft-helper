@@ -1,6 +1,7 @@
 // Pure render functions: PanelView → HTML string. No DOM, no Tauri, so node:test can test them.
 // Every text from the item or the data goes through esc().
 
+import { dpsDetails, dpsParts } from '../src/dps.ts'
 import type { KeywordIndex, KeywordRef } from '../src/types.ts'
 import type { FamilyView, HeaderView, PanelView, PoolView, SlotView, TierView } from './view.ts'
 
@@ -103,6 +104,14 @@ function headerHtml(h: HeaderView, withSlots: boolean): string {
   if (h.name) parts.push(`<div class="name">${esc(h.name)}</div>`)
   parts.push(`<div class="meta">${meta.map(esc).join(' · ')}</div>`)
   if (h.page) parts.push(`<div class="meta">poe2db page: <span class="page">${esc(h.page)}</span></div>`)
+  if (h.dps) {
+    const split = dpsParts(h.dps)
+    parts.push(
+      `<div class="dps" title="DPS of the weapon only, without skills, passives or critical hits">DPS ${esc(h.dps.total.toFixed(1))}` +
+        (split ? ` <span class="dps-split">${esc(split)}</span>` : '') +
+        `</div><div class="meta">${esc(dpsDetails(h.dps))}</div>`,
+    )
+  }
   if (withSlots) {
     const est = h.slotsEstimated ? ' <span class="muted">(estimate)</span>' : ''
     parts.push(`<div class="slots">${esc(slotText('Prefixes', h.prefixes))} · ${esc(slotText('Suffixes', h.suffixes))}${est}</div>`)

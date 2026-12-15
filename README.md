@@ -56,9 +56,18 @@ These flags change the output:
 
 ## Read the output
 
-The first line shows the base, the item class, the rarity, the item level and the poe2db page. Each family uses one line in the PREFIXES and SUFFIXES sections. A `*` at the start means that this family is already on the item. `~w` is the weight of the tier. The last lines show the open prefix and suffix slots and the number of mods in the other pools.
+The first line shows the base, the item class, the rarity, the item level and the poe2db page. Each family uses one line in the PREFIXES and SUFFIXES sections. A `*` at the start means that this family is already on the item. `~w` is the weight of the tier. For a weapon that attacks, the next line shows the DPS. See [Weapon DPS](#weapon-dps). The last lines show the open prefix and suffix slots and the number of mods in the other pools.
 
 The tool counts open slots like this: a Magic item has 1 prefix and 1 suffix. A Rare item has 3 prefixes and 3 suffixes. A Rare jewel has 2 and 2. For a Unique or an Unidentified item, the tool cannot count the slots.
+
+## Weapon DPS
+
+DPS is damage per second. The tool and the app show it for each weapon that has damage and attacks per second in its text. The number is the average hit multiplied by the attacks per second. The item text already includes quality, runes and mods.
+
+- The number is for the weapon only. It does not include skills, passives, other gear or critical hits.
+- For crossbows, the number does not include the reload time. The reload time is next to it.
+- "DPS at 20% quality" shows the DPS after you raise the quality to 20%. Quality multiplies the physical damage only. The number can differ a little from the game, because the game rounds damage. The tool does not show it if the weapon has 20% quality or more, has no physical damage, or cannot change (for example, a corrupted weapon).
+- Most wands, staves and sceptres do not show DPS, because their text has no attack damage.
 
 ## Limits
 
@@ -99,7 +108,7 @@ The app ships the data. The app can also download newer data. See [Data updates]
 2. Start the app. It shows an icon in the system tray. It has no main window.
 3. In the game, put the mouse on an item and press Alt+D.
 
-The panel shows the item, the open prefix and suffix slots, and the mods that the item can roll. Click a row to see all tiers of that family. Rows with only one tier do not expand. Gray tiers need a higher item level. The buttons below the header change the mod pool, for example Essence or Desecrated. Press Esc or click × to close the panel. The game keeps the keyboard focus while the panel is open.
+The panel shows the item, the [DPS of a weapon](#weapon-dps), the open prefix and suffix slots, and the mods that the item can roll. Click a row to see all tiers of that family. Rows with only one tier do not expand. Gray tiers need a higher item level. The buttons below the header change the mod pool, for example Essence or Desecrated. Press Esc or click × to close the panel. The game keeps the keyboard focus while the panel is open.
 
 A word with a dotted underline has a keyword card, for example "Fire Resistance". Put the mouse on the word to see what it means. For an essence mod, put the mouse on the mod name to see the card of the essence. The text of the cards comes from poe2db.tw.
 

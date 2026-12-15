@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url'
 import { parseItem } from './parse-item.ts'
 import { loadData, DEFAULT_DATA_DIR } from './data.ts'
 import { findBase, resolvePage, possibleMods, possibleModsFromPool, noDataReason } from './lookup.ts'
+import { dpsDetails, dpsParts, weaponDps } from './dps.ts'
 import type { FamilyGroup, PageInfo, ParsedItem, PossibleModsResult } from './types.ts'
 
 export interface CliOptions {
@@ -107,6 +108,11 @@ export function renderText(
   const base = opts.baseName ?? item.baseType ?? item.name ?? '(unknown base)'
   out.push(c.bold(base) + c.dim(` | ${item.itemClass ?? '?'} | ${item.rarity ?? '?'} | item level ${item.itemLevel ?? '?'} | poe2db page ${page.page}`))
   if (item.name && item.name !== base) out.push(c.dim(item.name))
+  const dps = weaponDps(item.raw)
+  if (dps) {
+    const split = dpsParts(dps)
+    out.push(`${c.bold(`Weapon DPS ${dps.total.toFixed(1)}`)}${split ? ` (${split})` : ''} | ${dpsDetails(dps)}`)
+  }
   if (opts.pool !== 'normal') out.push(c.yellow(`Pool: ${opts.pool}`))
   if (item.itemLevel === null) out.push(c.yellow('Item level not found: showing mods of every level.'))
   if (item.unidentified) out.push(c.yellow('Unidentified: the mods on the item are hidden.'))
@@ -224,7 +230,7 @@ export function run(argv: string[], input: string | null, color: boolean): { cod
 
   if (opts.json) {
     const { raw: _raw, ...itemOut } = item
-    return { code: 0, stdout: JSON.stringify({ item: itemOut, base, page, pool: opts.pool, result: res }, null, 2) + '\n', stderr: '' }
+    return { code: 0, stdout: JSON.stringify({ item: itemOut, dps: weaponDps(item.raw), base, page, pool: opts.pool, result: res }, null, 2) + '\n', stderr: '' }
   }
   const c = makeColors(color)
   return { code: 0, stdout: renderText(item, page, res, { all: opts.all, pool: opts.pool, baseName: base?.name ?? null }, c) + '\n', stderr: '' }

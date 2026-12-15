@@ -84,6 +84,15 @@ body {
 .hdr .page {
   color: var(--text);
 }
+.hdr .dps {
+  margin-top: 3px;
+  color: var(--accent);
+  font-weight: 700;
+}
+.hdr .dps-split {
+  color: var(--text);
+  font-weight: 400;
+}
 .hdr .slots {
   margin-top: 3px;
   font-weight: 600;
